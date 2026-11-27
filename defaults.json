@@ -1,0 +1,144 @@
+{
+  "active_city": "Дананг",
+  "auto_reply": false,
+  "paused": false,
+  "cities": {
+    "Дананг": {
+      "chats": [
+        {
+          "link": "Danang_Viet"
+        },
+        {
+          "link": "danangl"
+        },
+        {
+          "link": "danangj"
+        },
+        {
+          "link": "+itMVS6LflwsxMTYy"
+        },
+        {
+          "link": "danang_forum"
+        },
+        {
+          "link": "Vietnam_Danang1"
+        },
+        {
+          "link": "danang_mart"
+        },
+        {
+          "link": "danang_tysa"
+        },
+        {
+          "link": "danang_chats"
+        },
+        {
+          "link": "danang_woman"
+        },
+        {
+          "link": "danang_expats"
+        },
+        {
+          "link": "Danang_deti"
+        },
+        {
+          "link": "rus_danang"
+        },
+        {
+          "link": "danang_znakomstva"
+        },
+        {
+          "link": "danang_chatik"
+        },
+        {
+          "link": "danang_arenda"
+        },
+        {
+          "link": "Exchange_Da_Nang"
+        }
+      ],
+      "keywords": {
+        "barber": [
+          "барбер",
+          "мужская стрижка",
+          "подстричь бороду",
+          "борода",
+          "фейд",
+          "под машинку",
+          "barber",
+          "men's haircut",
+          "mens haircut",
+          "fade",
+          "beard",
+          "cắt tóc nam",
+          "tiệm cắt tóc nam"
+        ],
+        "colorist": [
+          "окрас",
+          "покрас",
+          "покрасить",
+          "колорист",
+          "мелирован",
+          "балаяж",
+          "блонд",
+          "тонирован",
+          "airtouch",
+          "эйртач",
+          "седин",
+          "colorist",
+          "hair color",
+          "hair colour",
+          "dye my hair",
+          "balayage",
+          "highlights",
+          "blonde",
+          "toning",
+          "nhuộm tóc"
+        ],
+        "hairdresser": [
+          "парикмахер",
+          "стрижк",
+          "подстричь",
+          "подстричься",
+          "укладк",
+          "каре",
+          "кератин",
+          "ботокс для волос",
+          "hairdresser",
+          "hair stylist",
+          "hairstylist",
+          "haircut",
+          "hair salon",
+          "cắt tóc",
+          "làm tóc",
+          "tiệm tóc"
+        ]
+      },
+      "stop_words": [
+        "продам",
+        "сдаю",
+        "аренда",
+        "вакансия",
+        "ищу работу",
+        "предлагаю услуги"
+      ]
+    }
+  },
+  "scripts": {
+    "barber": [
+      {
+        "text": "Здравствуйте! Увидел ваше сообщение. Я барбер: мужские стрижки, фейды, оформление бороды.\nРаботы: [ссылка на Instagram]\n\n(Это пример. Замените его своим скриптом в разделе «Скрипты».)"
+      }
+    ],
+    "colorist": [
+      {
+        "text": "Здравствуйте! Увидел ваш запрос про окрашивание. Я колорист: блонд, балаяж, тонирование.\nРаботы: [ссылка на Instagram]\nПришлите фото волос сейчас и желаемый результат, подскажу по цене и времени.\n\n(Это пример. Замените его своим скриптом в разделе «Скрипты».)"
+      }
+    ],
+    "hairdresser": [
+      {
+        "text": "Здравствуйте! Увидел ваше сообщение. Я парикмахер: женские стрижки, каре, укладки.\nРаботы: [ссылка на Instagram]\n\n(Это пример. Замените его своим скриптом в разделе «Скрипты».)"
+      }
+    ]
+  }
+}

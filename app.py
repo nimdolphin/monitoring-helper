@@ -1,0 +1,797 @@
+"""
+Помощник Вадима для поиска клиентов в Telegram.
+
+Две части в одной программе:
+  1. Запасной аккаунт Telegram читает чаты города и ищет ключевые слова.
+  2. Личный бот присылает найденные запросы на основной аккаунт и даёт
+     кнопками менять скрипты, чаты, слова, города и автоответ.
+
+Запуск:
+  python app.py setup   — первая настройка (ключи + вход в запасной аккаунт)
+  python app.py         — обычная работа
+"""
+
+import asyncio
+import json
+import logging
+import os
+import random
+import re
+import sys
+import time
+import unicodedata
+from pathlib import Path
+
+from telethon import Button, TelegramClient, events
+from telethon.errors import FloodWaitError, UserAlreadyParticipantError
+from telethon.tl.functions.channels import JoinChannelRequest
+from telethon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
+from telethon.tl.types import ChatInviteAlready
+from telethon.utils import get_display_name, get_peer_id
+
+BASE = Path(__file__).resolve().parent
+DATA = BASE / "data"
+MEDIA = DATA / "media"
+STATE_FILE = DATA / "state.json"
+DEFAULTS_FILE = BASE / "defaults.json"
+ENV_FILE = BASE / ".env"
+
+ROLES = {"barber": "💈 Барбер", "colorist": "🎨 Колорист", "hairdresser": "✂️ Парикмахер"}
+
+# Автоответ: строгие лимиты, чтобы запасной аккаунт не заблокировали
+AUTO_MAX_PER_HOUR = 3
+AUTO_MAX_PER_DAY = 10
+AUTO_DELAY = (60, 240)        # пауза перед автоответом, секунд
+JOIN_DELAY = (40, 90)         # пауза между вступлениями в чаты, секунд
+DUPLICATE_WINDOW = 6 * 3600   # одинаковый текст от того же человека не присылать повторно
+KEEP_REQUESTS = 500
+
+log = logging.getLogger("helper")
+
+
+# ================================================================ данные
+
+def load_env():
+    if ENV_FILE.exists():
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip())
+
+
+class Store:
+    def __init__(self):
+        DATA.mkdir(exist_ok=True)
+        MEDIA.mkdir(exist_ok=True)
+        src = STATE_FILE if STATE_FILE.exists() else DEFAULTS_FILE
+        self.s = json.loads(src.read_text(encoding="utf-8"))
+        for k, v in {
+            "owner_id": None, "auto_reply": False, "paused": False, "requests": [],
+            "next_id": 1, "replied_users": [], "auto_log": [], "await": None,
+        }.items():
+            self.s.setdefault(k, v)
+        for role in ROLES:
+            self.s["scripts"].setdefault(role, [])
+        self.save()
+
+    def save(self):
+        tmp = STATE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.s, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(STATE_FILE)
+
+    def __getitem__(self, k):
+        return self.s[k]
+
+    def __setitem__(self, k, v):
+        self.s[k] = v
+
+    @property
+    def city(self):
+        return self.s["cities"][self.s["active_city"]]
+
+    def pending(self):
+        return [r for r in self.s["requests"] if r["status"] == "new"]
+
+    def request(self, rid):
+        return next((r for r in self.s["requests"] if r["id"] == rid), None)
+
+
+# ================================================================ поиск слов
+
+def normalize(text):
+    text = unicodedata.normalize("NFC", (text or "").lower()).replace("ё", "е")
+    return re.sub(r"\s+", " ", text)
+
+
+def find_roles(text, keywords):
+    t = normalize(text)
+    found = {}
+    for role, words in keywords.items():
+        hits = [w for w in words if normalize(w) and normalize(w) in t]
+        if hits:
+            found[role] = hits
+    return found
+
+
+def is_excluded(text, stop_words):
+    t = normalize(text)
+    return any(normalize(w) and normalize(w) in t for w in stop_words)
+
+
+def split_words(text):
+    return [w.strip().lower() for w in re.split(r"[,\n;]+", text or "") if w.strip()]
+
+
+def message_link(chat, msg_id):
+    username = getattr(chat, "username", None)
+    if username:
+        return f"https://t.me/{username}/{msg_id}"
+    return f"https://t.me/c/{str(get_peer_id(chat)).removeprefix('-100')}/{msg_id}"
+
+
+def parse_link(link):
+    """'@name', 't.me/name', 'https://t.me/+hash' -> ('public', name) | ('invite', hash)"""
+    x = link.strip()
+    x = re.sub(r"^https?://", "", x)
+    x = re.sub(r"^(www\.)?(t|telegram)\.me/", "", x)
+    x = x.lstrip("@").strip("/")
+    if x.startswith("+"):
+        return "invite", x[1:]
+    if x.startswith("joinchat/"):
+        return "invite", x.split("/", 1)[1]
+    return "public", x.split("/")[0]
+
+
+# ================================================================ программа
+
+class Helper:
+    def __init__(self, user, bot, store, owner_username):
+        self.user = user          # запасной аккаунт
+        self.bot = bot            # личный бот
+        self.st = store
+        self.owner_username = owner_username.lstrip("@").lower()
+        self.recent = {}          # защита от дублей
+        self.join_queue = asyncio.Queue()
+        self.queued = set()
+        self.me_id = None
+
+    # ---------------------------------------------------------- вступление в чаты
+
+    async def join_chat(self, chat):
+        """Находит чат и вступает в него с запасного аккаунта. Меняет chat на месте."""
+        kind, value = parse_link(chat["link"])
+        try:
+            if kind == "invite":
+                info = await self.user(CheckChatInviteRequest(value))
+                if isinstance(info, ChatInviteAlready):
+                    entity = info.chat
+                else:
+                    upd = await self.user(ImportChatInviteRequest(value))
+                    entity = upd.chats[0]
+            else:
+                entity = await self.user.get_entity(value)
+                try:
+                    await self.user(JoinChannelRequest(entity))
+                except UserAlreadyParticipantError:
+                    pass
+            chat["peer_id"] = get_peer_id(entity)
+            chat["title"] = get_display_name(entity)
+            chat["status"] = "ok"
+            chat.pop("error", None)
+        except UserAlreadyParticipantError:
+            chat["status"] = "ok"
+        except FloodWaitError as e:
+            chat["status"] = "wait"
+            chat["error"] = f"Telegram просит подождать {e.seconds // 60 + 1} мин."
+            self.st.save()
+            await asyncio.sleep(e.seconds + 5)
+            return await self.join_chat(chat)
+        except Exception as e:
+            chat["status"] = "error"
+            chat["error"] = str(e)[:200]
+        self.st.save()
+        return chat["status"] == "ok"
+
+    async def join_worker(self):
+        """Вступает в чаты по одному, с паузами, чтобы не выглядеть как спам-бот."""
+        while True:
+            chat = await self.join_queue.get()
+            self.queued.discard(id(chat))
+            if chat.get("status") == "ok":
+                continue
+            ok = await self.join_chat(chat)
+            if self.st["owner_id"]:
+                name = chat.get("title") or chat["link"]
+                text = f"✅ Слежу за чатом «{name}»" if ok else f"⚠️ Не получилось вступить в {chat['link']}: {chat.get('error', '')}"
+                await self.bot.send_message(self.st["owner_id"], text)
+            await asyncio.sleep(random.randint(*JOIN_DELAY))
+
+    def queue_unjoined(self):
+        for chat in self.st.city["chats"]:
+            self.enqueue(chat)
+        self.st.save()
+
+    def enqueue(self, chat):
+        if chat.get("status") != "ok" and id(chat) not in self.queued:
+            chat["status"] = "queued"
+            self.queued.add(id(chat))
+            self.join_queue.put_nowait(chat)
+
+    # ---------------------------------------------------------- новые сообщения в чатах
+
+    async def on_chat_message(self, event):
+        st = self.st
+        if st["paused"] or event.is_private or not st["owner_id"]:
+            return
+        city = st.city
+        if event.chat_id not in {c.get("peer_id") for c in city["chats"]}:
+            return
+        text = event.raw_text
+        if not text or is_excluded(text, city.get("stop_words", [])):
+            return
+        found = find_roles(text, city["keywords"])
+        if not found:
+            return
+        sender = await event.get_sender()
+        if sender is None or getattr(sender, "bot", False):
+            return
+        if self.me_id is None:
+            self.me_id = (await self.user.get_me()).id
+        if sender.id in (self.me_id, st["owner_id"]):
+            return
+
+        key = (sender.id, normalize(text)[:200])
+        now = time.time()
+        self.recent = {k: t for k, t in self.recent.items() if now - t < DUPLICATE_WINDOW}
+        if key in self.recent:
+            return
+        self.recent[key] = now
+
+        chat = await event.get_chat()
+        username = getattr(sender, "username", None)
+        req = {
+            "id": st["next_id"],
+            "status": "new",
+            "ts": int(now),
+            "city": st["active_city"],
+            "role": next(iter(found)),
+            "words": sum(found.values(), []),
+            "chat": get_display_name(chat),
+            "author": get_display_name(sender) or "без имени",
+            "author_username": username,
+            "author_id": sender.id,
+            "link": message_link(chat, event.id),
+            "text": text[:1500],
+            "card": None,
+            "extra": [],
+        }
+        st["next_id"] += 1
+        st["requests"].append(req)
+        st["requests"] = st["requests"][-KEEP_REQUESTS:]
+        st.save()
+        await self.send_card(req)
+
+        if self.auto_reply_allowed(sender.id):
+            asyncio.create_task(self.auto_reply(req, sender))
+
+    # ---------------------------------------------------------- карточка запроса
+
+    def card(self, req):
+        lines = [
+            f"🔔 Запрос №{req['id']} · {ROLES[req['role']]}",
+            f"Чат: {req['chat']}",
+            f"От: {req['author']}" + (f" (@{req['author_username']})" if req["author_username"] else ""),
+            f"Слова: {', '.join(req['words'])}",
+            "",
+            f"«{req['text'][:900]}»",
+            "",
+            f"📥 Новых запросов: {len(self.st.pending())}",
+        ]
+        rid = req["id"]
+        buttons = [
+            [Button.inline(label, f"r:{rid}:{role}".encode()) for role, label in ROLES.items()],
+            [Button.url("🔗 Открыть в чате", req["link"])],
+        ]
+        if req["author_username"]:
+            buttons[1].append(Button.url("💬 Написать", f"https://t.me/{req['author_username']}"))
+        buttons.append([
+            Button.inline("✅ Ответил", f"done:{rid}".encode()),
+            Button.inline("❌ Отклонить", f"rej:{rid}".encode()),
+        ])
+        return "\n".join(lines), buttons
+
+    async def send_card(self, req):
+        text, buttons = self.card(req)
+        msg = await self.bot.send_message(self.st["owner_id"], text, buttons=buttons, link_preview=False)
+        req["card"] = msg.id
+        self.st.save()
+
+    async def send_scripts(self, role, to=None, via=None):
+        """Присылает скрипты роли. Возвращает id отправленных сообщений."""
+        via = via or self.bot
+        to = to or self.st["owner_id"]
+        ids = []
+        for sc in self.st["scripts"].get(role, []):
+            photo = sc.get("photo")
+            if photo and (MEDIA / photo).exists():
+                m = await via.send_file(to, MEDIA / photo, caption=sc.get("text") or None)
+            else:
+                m = await via.send_message(to, sc.get("text") or "(пусто)", link_preview=False)
+            ids.append(m.id)
+        return ids
+
+    async def close_request(self, req, status):
+        req["status"] = status
+        ids = [i for i in [req.get("card")] + req.get("extra", []) if i]
+        if ids:
+            try:
+                await self.bot.delete_messages(self.st["owner_id"], ids)
+            except Exception:
+                pass
+        req["extra"] = []
+        self.st.save()
+
+    # ---------------------------------------------------------- автоответ
+
+    def auto_reply_allowed(self, user_id):
+        st = self.st
+        if not st["auto_reply"] or user_id in st["replied_users"]:
+            return False
+        now = time.time()
+        st["auto_log"] = [t for t in st["auto_log"] if now - t < 86400]
+        hour = [t for t in st["auto_log"] if now - t < 3600]
+        return len(hour) < AUTO_MAX_PER_HOUR and len(st["auto_log"]) < AUTO_MAX_PER_DAY
+
+    async def auto_reply(self, req, sender):
+        if not self.st["scripts"].get(req["role"]):
+            return
+        await asyncio.sleep(random.randint(*AUTO_DELAY))
+        if not self.st["auto_reply"]:
+            return
+        try:
+            await self.send_scripts(req["role"], to=sender, via=self.user)
+            self.st["replied_users"].append(sender.id)
+            self.st["auto_log"].append(time.time())
+            note = f"🤖 Автоответ по запросу №{req['id']} отправлен ({req['author']})."
+        except Exception as e:
+            note = f"⚠️ Автоответ по запросу №{req['id']} не отправлен: {e}"
+        self.st.save()
+        await self.bot.send_message(self.st["owner_id"], note)
+
+    # ---------------------------------------------------------- меню
+
+    def menu_buttons(self):
+        n = len(self.st.pending())
+        return [
+            [Button.text(f"📥 Запросы ({n})", resize=True), Button.text("✏️ Скрипты")],
+            [Button.text("💬 Чаты"), Button.text("🔑 Слова")],
+            [Button.text("🏙 Город"), Button.text("⚙️ Настройки")],
+        ]
+
+    async def show_menu(self, text="Главное меню"):
+        await self.bot.send_message(self.st["owner_id"], text, buttons=self.menu_buttons())
+
+    def status_text(self):
+        st = self.st
+        c = st.city
+        ok = sum(1 for x in c["chats"] if x.get("status") == "ok")
+        return (
+            f"🏙 Город: {st['active_city']}\n"
+            f"💬 Чатов: {len(c['chats'])} (работают: {ok})\n"
+            f"🔑 Слов: " + ", ".join(f"{ROLES[r]} {len(c['keywords'].get(r, []))}" for r in ROLES) + "\n"
+            f"📥 Новых запросов: {len(st.pending())}\n"
+            f"🔎 Поиск: {'⏸ на паузе' if st['paused'] else '▶️ работает'}\n"
+            f"🤖 Автоответ: {'ВКЛЮЧЁН' if st['auto_reply'] else 'выключен'}"
+        )
+
+    # экраны (текст, кнопки) ------------------------------------------------
+
+    def scr_requests(self):
+        p = self.st.pending()
+        if not p:
+            return "📥 Новых запросов нет.", None
+        lines = [f"📥 Новых запросов: {len(p)}\n"]
+        for r in p[-15:]:
+            lines.append(f"№{r['id']} · {ROLES[r['role']]} · {r['chat']}\n«{r['text'][:80]}»\n")
+        buttons = [[Button.inline("🔄 Показать карточки заново", b"req:again")],
+                   [Button.inline("🧹 Отклонить все", b"req:clear")]]
+        return "\n".join(lines), buttons
+
+    def scr_scripts(self):
+        rows = [[Button.inline(f"{label} ({len(self.st['scripts'].get(role, []))})", f"s:{role}".encode())]
+                for role, label in ROLES.items()]
+        return ("✏️ Скрипты и прайсы.\nВыберите роль. Когда вы нажимаете роль в запросе, "
+                "бот присылает все скрипты этой роли по порядку."), rows
+
+    def scr_role_scripts(self, role):
+        scripts = self.st["scripts"].get(role, [])
+        rows = []
+        for i, sc in enumerate(scripts):
+            preview = (sc.get("text") or "").split("\n")[0][:40] or "(без текста)"
+            rows.append([Button.inline(f"{i + 1}. {'📷 ' if sc.get('photo') else ''}{preview}", f"sv:{role}:{i}".encode())])
+        rows.append([Button.inline("➕ Добавить скрипт", f"sa:{role}".encode())])
+        rows.append([Button.inline("« Назад", b"s:")])
+        return f"{ROLES[role]}: скриптов {len(scripts)}. Нажмите на скрипт, чтобы посмотреть или изменить.", rows
+
+    def scr_chats(self):
+        c = self.st.city
+        icon = {"ok": "✅", "queued": "⏳", "wait": "⏳", "error": "⚠️"}
+        rows = [[Button.inline(f"{icon.get(x.get('status'), '⏳')} {x.get('title') or x['link']}", f"c:{i}".encode())]
+                for i, x in enumerate(c["chats"])]
+        rows.append([Button.inline("➕ Добавить чаты", b"ca")])
+        return (f"💬 Чаты города {self.st['active_city']}: {len(c['chats'])}\n"
+                "✅ работает · ⏳ вступаю · ⚠️ ошибка\nНажмите на чат, чтобы убрать его."), rows
+
+    def scr_words(self):
+        c = self.st.city
+        rows = [[Button.inline(f"{label} ({len(c['keywords'].get(role, []))})", f"w:{role}".encode())]
+                for role, label in ROLES.items()]
+        rows.append([Button.inline(f"🚫 Исключения ({len(c.get('stop_words', []))})", b"w:stop")])
+        return ("🔑 Ключевые слова города " + self.st["active_city"] + ".\n"
+                "Можно писать часть слова: «стрижк» найдёт «стрижка», «стрижку».\n"
+                "Исключения: если в сообщении есть такое слово, оно пропускается (реклама, объявления)."), rows
+
+    def scr_role_words(self, role):
+        c = self.st.city
+        words = c.get("stop_words", []) if role == "stop" else c["keywords"].get(role, [])
+        title = "🚫 Исключения" if role == "stop" else ROLES[role]
+        rows = [[Button.inline("➕ Добавить", f"wa:{role}".encode()), Button.inline("➖ Убрать", f"wd:{role}".encode())],
+                [Button.inline("« Назад", b"w:")]]
+        return f"{title}:\n\n{', '.join(words) or '(пусто)'}", rows
+
+    def scr_cities(self):
+        rows = []
+        for name, c in self.st["cities"].items():
+            mark = "✅ " if name == self.st["active_city"] else ""
+            rows.append([Button.inline(f"{mark}{name} · чатов {len(c['chats'])}", f"city:{name}".encode())])
+        rows.append([Button.inline("➕ Новый город", b"citynew")])
+        return ("🏙 Города. Нажмите, чтобы переключиться.\n"
+                "У каждого города свои чаты и слова. Скрипты общие."), rows
+
+    def scr_settings(self):
+        st = self.st
+        rows = [
+            [Button.inline("🤖 Выключить автоответ" if st["auto_reply"] else "🤖 Включить автоответ", b"set:auto")],
+            [Button.inline("▶️ Продолжить поиск" if st["paused"] else "⏸ Пауза", b"set:pause")],
+        ]
+        return "⚙️ Настройки\n\n" + self.status_text(), rows
+
+    # обработка сообщений владельца ------------------------------------------
+
+    async def on_bot_message(self, event):
+        st = self.st
+        sender = await event.get_sender()
+        if not event.is_private:
+            return
+        if st["owner_id"] is None and (getattr(sender, "username", "") or "").lower() == self.owner_username:
+            st["owner_id"] = sender.id
+            st.save()
+            self.queue_unjoined()
+            await self.show_menu("Привет! Я ваш помощник.\n\n" + self.status_text() +
+                                 "\n\nСейчас по одному вступаю в чаты города, это займёт около получаса. "
+                                 "Буду сообщать о каждом.")
+            return
+        if sender.id != st["owner_id"]:
+            await event.reply("Это личный бот.")
+            return
+
+        text = (event.raw_text or "").strip()
+        menu = {
+            "📥 Запросы": self.scr_requests, "✏️ Скрипты": self.scr_scripts, "💬 Чаты": self.scr_chats,
+            "🔑 Слова": self.scr_words, "🏙 Город": self.scr_cities, "⚙️ Настройки": self.scr_settings,
+        }
+        for label, screen in menu.items():
+            if text.startswith(label):
+                st["await"] = None
+                st.save()
+                body, buttons = screen()
+                await event.respond(body, buttons=buttons)
+                return
+        if text in ("/start", "/menu", "Меню"):
+            st["await"] = None
+            st.save()
+            await self.show_menu(self.status_text())
+            return
+
+        wait = st["await"]
+        if not wait:
+            await self.show_menu("Выберите действие кнопками внизу.")
+            return
+        await self.handle_input(event, wait, text)
+
+    async def handle_input(self, event, wait, text):
+        st = self.st
+        a = wait["a"]
+        st["await"] = None
+        c = st.city
+
+        if a in ("script_add", "script_edit"):
+            role = wait["role"]
+            photo = None
+            if event.photo:
+                photo = f"{role}_{int(time.time())}.jpg"
+                await event.download_media(file=str(MEDIA / photo))
+            if not text and not photo:
+                st["await"] = wait
+                st.save()
+                await event.respond("Пришлите текст или фото прайса (можно с подписью).")
+                return
+            item = {"text": text, "photo": photo}
+            if a == "script_add":
+                st["scripts"][role].append(item)
+            else:
+                st["scripts"][role][wait["i"]] = item
+            st.save()
+            body, buttons = self.scr_role_scripts(role)
+            await event.respond("✅ Сохранено.\n\n" + body, buttons=buttons)
+
+        elif a == "chat_add":
+            links = [x for x in re.split(r"[\s,]+", text) if x]
+            known = {parse_link(x["link"]) for x in c["chats"]}
+            added = 0
+            for link in links:
+                if parse_link(link) in known or not parse_link(link)[1]:
+                    continue
+                chat = {"link": link}
+                c["chats"].append(chat)
+                self.enqueue(chat)
+                added += 1
+            st.save()
+            await event.respond(f"Добавлено чатов: {added}. Вступаю по одному с паузой, сообщу о каждом.")
+
+        elif a in ("word_add", "word_del"):
+            role = wait["role"]
+            words = c.setdefault("stop_words", []) if role == "stop" else c["keywords"].setdefault(role, [])
+            for w in split_words(text):
+                if a == "word_add" and w not in words:
+                    words.append(w)
+                elif a == "word_del" and w in words:
+                    words.remove(w)
+            st.save()
+            body, buttons = self.scr_role_words(role)
+            await event.respond("✅ Готово.\n\n" + body, buttons=buttons)
+
+        elif a == "city_new":
+            name = text.strip()[:40]
+            if not name or name in st["cities"]:
+                await event.respond("Такой город уже есть или название пустое.")
+                return
+            st["cities"][name] = {
+                "chats": [],
+                "keywords": json.loads(json.dumps(c["keywords"])),
+                "stop_words": list(c.get("stop_words", [])),
+            }
+            st["active_city"] = name
+            st.save()
+            await self.show_menu(f"✅ Город «{name}» создан и включён. Слова скопированы, "
+                                 "чаты пустые. Добавьте их в разделе 💬 Чаты.")
+        st.save()
+
+    async def ask(self, event, wait, prompt):
+        self.st["await"] = wait
+        self.st.save()
+        await event.respond(prompt, buttons=[[Button.inline("Отмена", b"cancel")]])
+
+    # обработка кнопок -------------------------------------------------------
+
+    async def on_button(self, event):
+        st = self.st
+        if event.sender_id != st["owner_id"]:
+            await event.answer("Это личный бот.")
+            return
+        data = event.data.decode()
+        cmd, _, arg = data.partition(":")
+
+        async def show(screen):
+            body, buttons = screen
+            try:
+                await event.edit(body, buttons=buttons)
+            except Exception:
+                await event.respond(body, buttons=buttons)
+
+        # --- карточка запроса
+        if cmd == "r":
+            rid, role = arg.split(":")
+            req = st.request(int(rid))
+            if not st["scripts"].get(role):
+                await event.answer("Для этой роли пока нет скриптов. Добавьте их в ✏️ Скрипты.", alert=True)
+                return
+            await event.answer("Скопируйте текст ниже и отправьте клиенту")
+            ids = await self.send_scripts(role)
+            if req:
+                req["extra"] = req.get("extra", []) + ids
+                st.save()
+        elif cmd in ("done", "rej"):
+            req = st.request(int(arg))
+            if req:
+                await self.close_request(req, "done" if cmd == "done" else "rejected")
+            await event.answer(f"{'Отмечено' if cmd == 'done' else 'Убрано'}. Новых запросов: {len(st.pending())}")
+        elif data == "req:clear":
+            for r in st.pending():
+                await self.close_request(r, "rejected")
+            await event.answer("Все новые запросы убраны")
+            await show(self.scr_requests())
+        elif data == "req:again":
+            await event.answer()
+            for r in st.pending()[-15:]:
+                if r.get("card"):
+                    try:
+                        await self.bot.delete_messages(st["owner_id"], [r["card"]])
+                    except Exception:
+                        pass
+                await self.send_card(r)
+
+        # --- скрипты
+        elif cmd == "s":
+            await show(self.scr_role_scripts(arg) if arg else self.scr_scripts())
+        elif cmd == "sv":
+            role, i = arg.split(":")
+            i = int(i)
+            sc = st["scripts"][role][i]
+            await event.answer()
+            if sc.get("photo") and (MEDIA / sc["photo"]).exists():
+                await self.bot.send_file(st["owner_id"], MEDIA / sc["photo"], caption=sc.get("text") or None)
+            else:
+                await self.bot.send_message(st["owner_id"], sc.get("text") or "(пусто)", link_preview=False)
+            await self.bot.send_message(st["owner_id"], f"Скрипт {i + 1} ({ROLES[role]}). Что сделать?", buttons=[
+                [Button.inline("✏️ Изменить", f"se:{role}:{i}".encode()), Button.inline("🗑 Удалить", f"sd:{role}:{i}".encode())],
+                [Button.inline("⬆️ Выше", f"su:{role}:{i}".encode()), Button.inline("« Назад", f"s:{role}".encode())],
+            ])
+        elif cmd == "sa":
+            await event.answer()
+            await self.ask(event, {"a": "script_add", "role": arg},
+                           f"Пришлите текст нового скрипта для роли {ROLES[arg]}.\n"
+                           "Можно прислать фото прайса с подписью.")
+        elif cmd == "se":
+            role, i = arg.split(":")
+            await event.answer()
+            await self.ask(event, {"a": "script_edit", "role": role, "i": int(i)},
+                           "Пришлите новый текст скрипта (или фото с подписью). Старый будет заменён.")
+        elif cmd == "sd":
+            role, i = arg.split(":")
+            st["scripts"][role].pop(int(i))
+            st.save()
+            await event.answer("Удалено")
+            await show(self.scr_role_scripts(role))
+        elif cmd == "su":
+            role, i = arg.split(":")
+            i = int(i)
+            lst = st["scripts"][role]
+            if i > 0:
+                lst[i - 1], lst[i] = lst[i], lst[i - 1]
+                st.save()
+            await event.answer("Порядок изменён")
+            await show(self.scr_role_scripts(role))
+
+        # --- чаты
+        elif cmd == "c":
+            i = int(arg)
+            chat = st.city["chats"][i]
+            err = f"\nОшибка: {chat['error']}" if chat.get("error") else ""
+            await show((f"Чат: {chat.get('title') or chat['link']}\nСсылка: {chat['link']}{err}\n\nУбрать его из списка?",
+                        [[Button.inline("🗑 Да, убрать", f"cd:{i}".encode()), Button.inline("« Нет", b"c-back")]]))
+        elif cmd == "cd":
+            chats = st.city["chats"]
+            i = int(arg)
+            if i < len(chats):
+                chats.pop(i)
+                st.save()
+            await event.answer("Чат убран")
+            await show(self.scr_chats())
+        elif data == "c-back":
+            await show(self.scr_chats())
+        elif data == "ca":
+            await event.answer()
+            await self.ask(event, {"a": "chat_add"},
+                           "Пришлите ссылку на чат, например t.me/danang_woman или @danang_woman.\n"
+                           "Можно сразу несколько, каждую с новой строки.")
+
+        # --- слова
+        elif cmd == "w":
+            await show(self.scr_role_words(arg) if arg else self.scr_words())
+        elif cmd in ("wa", "wd"):
+            await event.answer()
+            what = "добавить" if cmd == "wa" else "убрать"
+            await self.ask(event, {"a": "word_add" if cmd == "wa" else "word_del", "role": arg},
+                           f"Напишите слова, которые нужно {what}, через запятую.\nНапример: окрасить, покраска, airtouch")
+
+        # --- города
+        elif cmd == "city":
+            if arg in st["cities"]:
+                st["active_city"] = arg
+                st.save()
+                self.queue_unjoined()
+                await event.answer(f"Включён город {arg}")
+            await show(self.scr_cities())
+        elif data == "citynew":
+            await event.answer()
+            await self.ask(event, {"a": "city_new"}, "Напишите название нового города, например: Хошимин")
+
+        # --- настройки
+        elif data == "set:auto":
+            st["auto_reply"] = not st["auto_reply"]
+            st.save()
+            if st["auto_reply"]:
+                await event.answer(
+                    f"Автоответ включён. Запасной аккаунт сам пришлёт клиенту скрипты роли: не больше "
+                    f"{AUTO_MAX_PER_HOUR} в час и {AUTO_MAX_PER_DAY} в день, каждому один раз.", alert=True)
+            else:
+                await event.answer("Автоответ выключен")
+            await show(self.scr_settings())
+        elif data == "set:pause":
+            st["paused"] = not st["paused"]
+            st.save()
+            await event.answer("Поиск на паузе" if st["paused"] else "Поиск продолжается")
+            await show(self.scr_settings())
+
+        elif data == "cancel":
+            st["await"] = None
+            st.save()
+            await event.answer("Отменено")
+            try:
+                await event.delete()
+            except Exception:
+                pass
+        else:
+            await event.answer()
+
+
+# ================================================================ запуск
+
+async def setup():
+    """Первая настройка: спрашивает ключи и входит в запасной аккаунт."""
+    print("\n=== Первая настройка помощника ===\n")
+    print("Ключи от запасного аккаунта берутся на https://my.telegram.org (API development tools).")
+    api_id = input("api_id: ").strip()
+    api_hash = input("api_hash: ").strip()
+    print("\nКод бота выдаёт @BotFather после команды /newbot.")
+    token = input("Код (token) бота: ").strip()
+    owner = input("\nВаш ОСНОВНОЙ аккаунт (@username): ").strip()
+    ENV_FILE.write_text(
+        f"TG_API_ID={api_id}\nTG_API_HASH={api_hash}\nBOT_TOKEN={token}\nOWNER={owner}\n", encoding="utf-8")
+    os.chmod(ENV_FILE, 0o600)
+    DATA.mkdir(exist_ok=True)
+
+    print("\nТеперь вход в ЗАПАСНОЙ аккаунт. Telegram пришлёт код в приложение.")
+    print("Вводите номер и код только здесь, никому их не пересылайте.\n")
+    client = TelegramClient(str(DATA / "spare"), int(api_id), api_hash)
+    await client.start()
+    me = await client.get_me()
+    print(f"\n✅ Вход выполнен: {get_display_name(me)}")
+    await client.disconnect()
+    print("\nГотово. Теперь откройте своего бота в Telegram и нажмите «Старт».\n")
+
+
+async def run():
+    load_env()
+    api_id = int(os.environ["TG_API_ID"])
+    api_hash = os.environ["TG_API_HASH"]
+    store = Store()
+
+    user = TelegramClient(str(DATA / "spare"), api_id, api_hash)
+    await user.connect()
+    if not await user.is_user_authorized():
+        sys.exit("Запасной аккаунт не подключён. Запустите: python app.py setup")
+    bot = TelegramClient(str(DATA / "bot"), api_id, api_hash)
+    await bot.start(bot_token=os.environ["BOT_TOKEN"])
+
+    h = Helper(user, bot, store, os.environ["OWNER"])
+    user.add_event_handler(h.on_chat_message, events.NewMessage(incoming=True))
+    bot.add_event_handler(h.on_bot_message, events.NewMessage(incoming=True))
+    bot.add_event_handler(h.on_button, events.CallbackQuery())
+
+    asyncio.create_task(h.join_worker())
+    if store["owner_id"]:
+        h.queue_unjoined()
+        await h.show_menu("🔄 Помощник перезапущен.\n\n" + h.status_text())
+    log.info("Помощник работает")
+    await asyncio.gather(user.run_until_disconnected(), bot.run_until_disconnected())
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    if len(sys.argv) > 1 and sys.argv[1] == "setup":
+        asyncio.run(setup())
+    else:
+        asyncio.run(run())
