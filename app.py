@@ -739,28 +739,114 @@ class Helper:
 
 # ================================================================ запуск
 
+def ensure_qrcode():
+    try:
+        import qrcode
+    except ImportError:
+        import subprocess
+        print("Устанавливаю модуль для QR-кода...")
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "qrcode"])
+        import qrcode
+    return qrcode
+
+
+def print_qr(url):
+    qrcode = ensure_qrcode()
+    qr = qrcode.QRCode(border=2)
+    qr.add_data(url)
+    qr.make(fit=True)
+    print()
+    qr.print_ascii(invert=True)
+    print()
+
+
+async def finish_password(client):
+    from getpass import getpass
+    while True:
+        pw = getpass("На запасном аккаунте стоит облачный пароль. Введите его (символы не видны): ")
+        try:
+            await client.sign_in(password=pw)
+            return
+        except Exception as e:
+            print(f"Не подошло: {e}. Попробуйте ещё раз.")
+
+
+async def login_qr(client):
+    from telethon.errors import SessionPasswordNeededError
+    print("\nВход по QR-коду.")
+    print("На телефоне, где открыт ЗАПАСНОЙ аккаунт: Настройки → Устройства → «Подключить устройство»")
+    print("(Settings → Devices → Link Desktop Device) и наведите камеру на код ниже.")
+    print("Если код не помещается, уменьшите масштаб страницы (Ctrl или Cmd и минус).")
+    qr = await client.qr_login()
+    for _ in range(15):
+        print_qr(qr.url)
+        print("Жду сканирования... (код обновляется каждые ~30 секунд)")
+        try:
+            await qr.wait()
+            return True
+        except asyncio.TimeoutError:
+            print("\nКод устарел, показываю новый.")
+            await qr.recreate()
+        except SessionPasswordNeededError:
+            await finish_password(client)
+            return True
+    return False
+
+
+async def login_code(client):
+    from telethon.errors import SessionPasswordNeededError
+    phone = input("Номер телефона запасного аккаунта (с +): ").strip()
+    await client.send_code_request(phone)
+    code = input("Код из Telegram: ").strip()
+    try:
+        await client.sign_in(phone, code)
+    except SessionPasswordNeededError:
+        await finish_password(client)
+
+
 async def setup():
-    """Первая настройка: спрашивает ключи и входит в запасной аккаунт."""
-    print("\n=== Первая настройка помощника ===\n")
-    print("Ключи от запасного аккаунта берутся на https://my.telegram.org (API development tools).")
-    api_id = input("api_id: ").strip()
-    api_hash = input("api_hash: ").strip()
-    print("\nКод бота выдаёт @BotFather после команды /newbot.")
-    token = input("Код (token) бота: ").strip()
-    owner = input("\nВаш ОСНОВНОЙ аккаунт (@username): ").strip()
-    ENV_FILE.write_text(
-        f"TG_API_ID={api_id}\nTG_API_HASH={api_hash}\nBOT_TOKEN={token}\nOWNER={owner}\n", encoding="utf-8")
-    os.chmod(ENV_FILE, 0o600)
+    """Первая настройка: ключи + вход в запасной аккаунт."""
+    print("\n=== Настройка помощника ===\n")
+    load_env()
+    if all(os.environ.get(k) for k in ("TG_API_ID", "TG_API_HASH", "BOT_TOKEN", "OWNER")):
+        print("Ключи уже сохранены, пропускаю этот шаг.")
+        api_id, api_hash = os.environ["TG_API_ID"], os.environ["TG_API_HASH"]
+    else:
+        print("Ключи от запасного аккаунта берутся на https://my.telegram.org (API development tools).")
+        api_id = input("api_id: ").strip()
+        api_hash = input("api_hash: ").strip()
+        print("\nКод бота выдаёт @BotFather после команды /newbot.")
+        token = input("Код (token) бота: ").strip()
+        owner = input("\nВаш ОСНОВНОЙ аккаунт (@username): ").strip()
+        ENV_FILE.write_text(
+            f"TG_API_ID={api_id}\nTG_API_HASH={api_hash}\nBOT_TOKEN={token}\nOWNER={owner}\n", encoding="utf-8")
+        os.chmod(ENV_FILE, 0o600)
     DATA.mkdir(exist_ok=True)
 
-    print("\nТеперь вход в ЗАПАСНОЙ аккаунт. Telegram пришлёт код в приложение.")
-    print("Вводите номер и код только здесь, никому их не пересылайте.\n")
     client = TelegramClient(str(DATA / "spare"), int(api_id), api_hash)
-    await client.start()
+    await client.connect()
+    if await client.is_user_authorized():
+        me = await client.get_me()
+        print(f"\n✅ Запасной аккаунт уже подключён: {get_display_name(me)}")
+        await client.disconnect()
+        return
+
+    print("\nКак войти в ЗАПАСНОЙ аккаунт?")
+    print("  1 — по QR-коду (рекомендую)")
+    print("  2 — по коду из Telegram")
+    choice = input("Введите 1 или 2 и нажмите Enter [1]: ").strip() or "1"
+    if choice == "2":
+        await login_code(client)
+    else:
+        if not await login_qr(client):
+            print("\nНе дождался сканирования. Запустите настройку ещё раз.")
+            await client.disconnect()
+            return
+
     me = await client.get_me()
     print(f"\n✅ Вход выполнен: {get_display_name(me)}")
     await client.disconnect()
-    print("\nГотово. Теперь откройте своего бота в Telegram и нажмите «Старт».\n")
+    print("Готово. Теперь запустите помощника: systemctl restart vadim-helper\n")
 
 
 async def run():
@@ -772,7 +858,7 @@ async def run():
     user = TelegramClient(str(DATA / "spare"), api_id, api_hash)
     await user.connect()
     if not await user.is_user_authorized():
-        sys.exit("Запасной аккаунт не подключён. Запустите: python app.py setup")
+        sys.exit("Запасной аккаунт не подключён. Запустите: venv/bin/python app.py setup")
     bot = TelegramClient(str(DATA / "bot"), api_id, api_hash)
     await bot.start(bot_token=os.environ["BOT_TOKEN"])
 
