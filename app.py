@@ -12,6 +12,8 @@
 """
 
 import asyncio
+import html
+from urllib.parse import quote
 import json
 import logging
 import os
@@ -26,7 +28,8 @@ from telethon import Button, TelegramClient, events
 from telethon.errors import FloodWaitError, UserAlreadyParticipantError
 from telethon.tl.functions.channels import JoinChannelRequest
 from telethon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
-from telethon.tl.types import ChatInviteAlready
+from telethon.tl.functions.users import GetFullUserRequest
+from telethon.tl.types import ChatInviteAlready, User
 from telethon.utils import get_display_name, get_peer_id
 
 BASE = Path(__file__).resolve().parent
@@ -36,6 +39,7 @@ STATE_FILE = DATA / "state.json"
 DEFAULTS_FILE = BASE / "defaults.json"
 ENV_FILE = BASE / ".env"
 
+ROLE_SHORT = {"barber": "барбер", "colorist": "колорист", "hairdresser": "парикмахер"}
 ROLES = {"barber": "💈 Барбер", "colorist": "🎨 Колорист", "hairdresser": "✂️ Парикмахер"}
 
 # Автоответ: строгие лимиты, чтобы запасной аккаунт не заблокировали
@@ -68,7 +72,7 @@ class Store:
         self.s = json.loads(src.read_text(encoding="utf-8"))
         for k, v in {
             "owner_id": None, "auto_reply": False, "paused": False, "requests": [],
-            "next_id": 1, "replied_users": [], "auto_log": [], "await": None,
+            "next_id": 1, "replied_users": [], "auto_log": [], "await": None, "contacted": {},
         }.items():
             self.s.setdefault(k, v)
         for role in ROLES:
@@ -249,7 +253,7 @@ class Helper:
         self.recent[key] = now
 
         chat = await event.get_chat()
-        username = getattr(sender, "username", None)
+        info = await self.author_info(event, sender)
         req = {
             "id": st["next_id"],
             "status": "new",
@@ -259,8 +263,12 @@ class Helper:
             "words": sum(found.values(), []),
             "chat": get_display_name(chat),
             "author": get_display_name(sender) or "без имени",
-            "author_username": username,
+            "author_username": info["usernames"][0] if info["usernames"] else None,
+            "author_usernames": info["usernames"],
+            "author_phone": info["phone"],
+            "author_about": info["about"],
             "author_id": sender.id,
+            "author_is_user": isinstance(sender, User),
             "link": message_link(chat, event.id),
             "text": text[:1500],
             "card": None,
@@ -275,35 +283,115 @@ class Helper:
         if self.auto_reply_allowed(sender.id):
             asyncio.create_task(self.auto_reply(req, sender))
 
+    async def author_info(self, event, sender):
+        """Собирает всё, что видно в профиле автора: ники, телефон, «о себе»."""
+        info = {"usernames": [], "phone": None, "about": None}
+
+        def add_names(u):
+            for name in [getattr(u, "username", None)] + [
+                    x.username for x in (getattr(u, "usernames", None) or []) if getattr(x, "active", True)]:
+                if name and name not in info["usernames"]:
+                    info["usernames"].append(name)
+            info["phone"] = info["phone"] or getattr(u, "phone", None)
+
+        add_names(sender)
+        if not isinstance(sender, User):
+            return info
+        try:
+            full = await self.user(GetFullUserRequest(await event.get_input_sender()))
+            info["about"] = (full.full_user.about or "").strip() or None
+            for u in full.users:
+                if u.id == sender.id:
+                    add_names(u)
+        except Exception as e:
+            log.info("Профиль %s не открылся: %s", sender.id, e)
+        return info
+
     # ---------------------------------------------------------- карточка запроса
 
-    def card(self, req):
+    def first_script_text(self, role):
+        for sc in self.st["scripts"].get(role, []):
+            if sc.get("text"):
+                return sc["text"]
+        return ""
+
+    def card(self, req, prefill=True):
+        e = html.escape
+        uid = req["author_id"]
+        names = req.get("author_usernames") or ([req["author_username"]] if req.get("author_username") else [])
+        if names:
+            name_link = f'<a href="https://t.me/{names[0]}">{e(req["author"])}</a>'
+        elif req.get("author_is_user", True):
+            name_link = f'<a href="tg://openmessage?user_id={uid}">{e(req["author"])}</a>'
+        else:
+            name_link = e(req["author"])
+
         lines = [
-            f"🔔 Запрос №{req['id']} · {ROLES[req['role']]}",
-            f"Чат: {req['chat']}",
-            f"От: {req['author']}" + (f" (@{req['author_username']})" if req["author_username"] else ""),
-            f"Слова: {', '.join(req['words'])}",
+            f"🔔 <b>Запрос №{req['id']} · {e(ROLES[req['role']])}</b>",
+            f"Чат: {e(req['chat'])}",
             "",
-            f"«{req['text'][:900]}»",
+            f"👤 От: {name_link}",
+        ]
+        if names:
+            lines.append("Ник: " + ", ".join(f"<code>@{e(n)}</code>" for n in names) + "  (нажмите, чтобы скопировать)")
+        else:
+            lines.append("Ника нет. Ответить можно в чате (кнопка ниже) или через профиль по имени.")
+        if req.get("author_phone"):
+            lines.append(f"Телефон: <code>+{e(req['author_phone'].lstrip('+'))}</code>")
+        if req.get("author_about"):
+            lines.append(f"О себе: {e(req['author_about'][:300])}")
+        lines.append(f"ID: <code>{uid}</code>")
+        seen = self.st["contacted"].get(str(uid))
+        if seen:
+            days = int((time.time() - seen) // 86400)
+            when = "сегодня" if days == 0 else ("вчера" if days == 1 else f"{days} дн. назад")
+            lines.append(f"⚠️ <b>Вы уже писали этому человеку ({when}).</b>")
+        lines += [
+            "",
+            f"Слова: {e(', '.join(req['words']))}",
+            f"«{e(req['text'][:900])}»",
             "",
             f"📥 Новых запросов: {len(self.st.pending())}",
         ]
+
         rid = req["id"]
-        buttons = [
-            [Button.inline(label, f"r:{rid}:{role}".encode()) for role, label in ROLES.items()],
-            [Button.url("🔗 Открыть в чате", req["link"])],
-        ]
-        if req["author_username"]:
-            buttons[1].append(Button.url("💬 Написать", f"https://t.me/{req['author_username']}"))
+        buttons = []
+        if names and prefill:
+            row = []
+            for role in ROLES:
+                text = self.first_script_text(role)
+                url = f"https://t.me/{names[0]}" + (f"?text={quote(text)}" if text else "")
+                row.append(Button.url(f"✍️ {ROLE_SHORT[role].capitalize()}", url))
+            buttons.append(row)
+        buttons.append([Button.inline(f"📋 {ROLE_SHORT[role].capitalize()}", f"r:{rid}:{role}".encode()) for role in ROLES])
+        row = [Button.url("🔗 Открыть в чате", req["link"])]
+        if names:
+            row.append(Button.url("👤 Профиль", f"https://t.me/{names[0]}"))
+        buttons.append(row)
         buttons.append([
             Button.inline("✅ Ответил", f"done:{rid}".encode()),
             Button.inline("❌ Отклонить", f"rej:{rid}".encode()),
         ])
+        if names and prefill:
+            lines.append("✍️ — открыть личку, скрипт уже в поле ввода · 📋 — прислать все скрипты роли сюда")
+        else:
+            lines.append("📋 — прислать скрипты роли сюда, чтобы скопировать")
         return "\n".join(lines), buttons
 
     async def send_card(self, req):
-        text, buttons = self.card(req)
-        msg = await self.bot.send_message(self.st["owner_id"], text, buttons=buttons, link_preview=False)
+        owner = self.st["owner_id"]
+        msg = None
+        for prefill, mode in ((True, "html"), (False, "html")):
+            text, buttons = self.card(req, prefill=prefill)
+            try:
+                msg = await self.bot.send_message(owner, text, buttons=buttons, link_preview=False, parse_mode=mode)
+                break
+            except Exception as ex:
+                log.info("Карточка не отправилась (prefill=%s): %s", prefill, ex)
+        if msg is None:  # запасной вариант: без ссылок в тексте
+            text, buttons = self.card(req, prefill=False)
+            text = re.sub(r"<[^>]+>", "", text)
+            msg = await self.bot.send_message(owner, html.unescape(text), buttons=buttons, link_preview=False)
         req["card"] = msg.id
         self.st.save()
 
@@ -336,7 +424,7 @@ class Helper:
 
     def auto_reply_allowed(self, user_id):
         st = self.st
-        if not st["auto_reply"] or user_id in st["replied_users"]:
+        if not st["auto_reply"] or user_id in st["replied_users"] or str(user_id) in st["contacted"]:
             return False
         now = time.time()
         st["auto_log"] = [t for t in st["auto_log"] if now - t < 86400]
@@ -352,6 +440,7 @@ class Helper:
         try:
             await self.send_scripts(req["role"], to=sender, via=self.user)
             self.st["replied_users"].append(sender.id)
+            self.st["contacted"][str(sender.id)] = int(time.time())
             self.st["auto_log"].append(time.time())
             note = f"🤖 Автоответ по запросу №{req['id']} отправлен ({req['author']})."
         except Exception as e:
@@ -605,6 +694,8 @@ class Helper:
         elif cmd in ("done", "rej"):
             req = st.request(int(arg))
             if req:
+                if cmd == "done":
+                    st["contacted"][str(req["author_id"])] = int(time.time())
                 await self.close_request(req, "done" if cmd == "done" else "rejected")
             await event.answer(f"{'Отмечено' if cmd == 'done' else 'Убрано'}. Новых запросов: {len(st.pending())}")
         elif data == "req:clear":
@@ -710,14 +801,26 @@ class Helper:
 
         # --- настройки
         elif data == "set:auto":
-            st["auto_reply"] = not st["auto_reply"]
-            st.save()
             if st["auto_reply"]:
-                await event.answer(
-                    f"Автоответ включён. Запасной аккаунт сам пришлёт клиенту скрипты роли: не больше "
-                    f"{AUTO_MAX_PER_HOUR} в час и {AUTO_MAX_PER_DAY} в день, каждому один раз.", alert=True)
-            else:
+                st["auto_reply"] = False
+                st.save()
                 await event.answer("Автоответ выключен")
+                await show(self.scr_settings())
+            else:
+                await show((
+                    "⚠️ Включить автоответ?\n\n"
+                    "Запасной аккаунт будет сам писать найденным людям в личку и присылать скрипты роли. "
+                    "Telegram часто блокирует аккаунты, которые пишут незнакомым людям. "
+                    "Если это случится, запасной аккаунт перестанет читать чаты и поиск остановится.\n\n"
+                    f"Ограничения: не больше {AUTO_MAX_PER_HOUR} в час и {AUTO_MAX_PER_DAY} в день, "
+                    "каждому человеку один раз, тем, кому вы уже писали, не пишет.",
+                    [[Button.inline("⚠️ Да, включить", b"set:auto-yes"), Button.inline("« Нет", b"set:back")]]))
+        elif data == "set:auto-yes":
+            st["auto_reply"] = True
+            st.save()
+            await event.answer("Автоответ включён")
+            await show(self.scr_settings())
+        elif data == "set:back":
             await show(self.scr_settings())
         elif data == "set:pause":
             st["paused"] = not st["paused"]
