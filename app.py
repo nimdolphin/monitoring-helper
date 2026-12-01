@@ -49,6 +49,22 @@ AUTO_DELAY = (60, 240)        # пауза перед автоответом, с
 JOIN_DELAY = (40, 90)         # пауза между вступлениями в чаты, секунд
 DUPLICATE_WINDOW = 6 * 3600   # одинаковый текст от того же человека не присылать повторно
 KEEP_REQUESTS = 500
+POLL_EVERY = 180              # проверять чаты каждые 3 минуты
+HISTORY_HOURS = 24            # кнопка «проверить последние 24 часа»
+HISTORY_MAX_PER_CHAT = 3000
+
+KEYWORDS_V4 = {
+    "barber": ["барбер", "мужск стрижк", "мужскую стрижк", "бород", "фейд", "андеркат", "кроп",
+               "под машинк", "бритье", "barber", "beard", "fade", "men's haircut"],
+    "colorist": ["окрас", "покрас", "сложное окрашивание", "колорист", "мелир", "балаяж", "шатуш", "блонд",
+                 "тотал блонд", "осветл", "тонир", "airtouch", "аиртач", "эйртач", "седин", "цвет волос",
+                 "hair color", "hair colour", "hair dye", "balayage", "bleach", "blonde", "total blonde"],
+    "hairdresser": ["парикмахер", "стрижк", "подстричь", "постричь", "стричь", "подровнять", "кончик", "укладк",
+                    "каре", "челк", "прическ", "кератин", "ботокс для волос", "hairdresser", "hairstylist",
+                    "haircut", "hair salon"],
+}
+STOP_V4 = ["продам", "сдаю", "аренда", "вакансия", "ищу работу", "предлагаю услуги", "ищу модель", "приглашаю на"]
+REMOVE_V4 = ["highlights", "mens haircut"]
 
 log = logging.getLogger("helper")
 
@@ -73,11 +89,32 @@ class Store:
         for k, v in {
             "owner_id": None, "auto_reply": False, "paused": False, "requests": [],
             "next_id": 1, "replied_users": [], "auto_log": [], "await": None, "contacted": {},
+            "spare_copies": True, "general_template": None, "kw_version": 0,
         }.items():
             self.s.setdefault(k, v)
+        if self.s["kw_version"] < 4:
+            self.migrate_keywords_v4()
         for role in ROLES:
             self.s["scripts"].setdefault(role, [])
         self.save()
+
+    def migrate_keywords_v4(self):
+        """Обновляет слова: убирает вьетнамские и highlights, добавляет новые. Слова Вадима сохраняются."""
+        def is_vietnamese(w):
+            return any(ord(ch) > 127 and not ("\u0400" <= ch <= "\u04ff") for ch in w)
+        for city in self.s["cities"].values():
+            kw = city.setdefault("keywords", {})
+            for role, new in KEYWORDS_V4.items():
+                words = [w for w in kw.get(role, []) if not is_vietnamese(w) and w not in REMOVE_V4]
+                for w in new:
+                    if w not in words:
+                        words.append(w)
+                kw[role] = words
+            stop = city.setdefault("stop_words", [])
+            for w in STOP_V4:
+                if w not in stop:
+                    stop.append(w)
+        self.s["kw_version"] = 4
 
     def save(self):
         tmp = STATE_FILE.with_suffix(".tmp")
@@ -89,6 +126,9 @@ class Store:
 
     def __setitem__(self, k, v):
         self.s[k] = v
+
+    def get(self, k, default=None):
+        return self.s.get(k, default)
 
     @property
     def city(self):
@@ -158,6 +198,12 @@ class Helper:
         self.recent = {}          # защита от дублей
         self.join_queue = asyncio.Queue()
         self.queued = set()
+        self.seen = set()
+        self.process_lock = asyncio.Lock()
+        self.forward_lock = asyncio.Lock()
+        self.forward_wait = None
+        self.bot_username = None
+        self.scanning = False
         self.me_id = None
 
     # ---------------------------------------------------------- вступление в чаты
@@ -225,63 +271,191 @@ class Helper:
     # ---------------------------------------------------------- новые сообщения в чатах
 
     async def on_chat_message(self, event):
-        st = self.st
-        if st["paused"] or event.is_private or not st["owner_id"]:
+        """Новое или отредактированное сообщение в чате (живое обновление от Telegram)."""
+        if event.is_private:
             return
-        city = st.city
-        if event.chat_id not in {c.get("peer_id") for c in city["chats"]}:
-            return
-        text = event.raw_text
-        if not text or is_excluded(text, city.get("stop_words", [])):
-            return
-        found = find_roles(text, city["keywords"])
-        if not found:
-            return
-        sender = await event.get_sender()
-        if sender is None or getattr(sender, "bot", False):
-            return
-        if self.me_id is None:
-            self.me_id = (await self.user.get_me()).id
-        if sender.id in (self.me_id, st["owner_id"]):
-            return
+        await self.process_message(event.message)
 
-        key = (sender.id, normalize(text)[:200])
-        now = time.time()
-        self.recent = {k: t for k, t in self.recent.items() if now - t < DUPLICATE_WINDOW}
-        if key in self.recent:
-            return
-        self.recent[key] = now
+    def watched_chat(self, peer_id):
+        return next((c for c in self.st.city["chats"] if c.get("peer_id") == peer_id), None)
 
-        chat = await event.get_chat()
-        info = await self.author_info(event, sender)
-        req = {
-            "id": st["next_id"],
-            "status": "new",
-            "ts": int(now),
-            "city": st["active_city"],
-            "role": next(iter(found)),
-            "words": sum(found.values(), []),
-            "chat": get_display_name(chat),
-            "author": get_display_name(sender) or "без имени",
-            "author_username": info["usernames"][0] if info["usernames"] else None,
-            "author_usernames": info["usernames"],
-            "author_phone": info["phone"],
-            "author_about": info["about"],
-            "author_id": sender.id,
-            "author_is_user": isinstance(sender, User),
-            "link": message_link(chat, event.id),
-            "text": text[:1500],
-            "card": None,
-            "extra": [],
-        }
-        st["next_id"] += 1
-        st["requests"].append(req)
-        st["requests"] = st["requests"][-KEEP_REQUESTS:]
-        st.save()
+    async def process_message(self, msg):
+        """Проверяет одно сообщение чата и, если оно подходит, создаёт запрос."""
+        async with self.process_lock:
+            st = self.st
+            if st["paused"] or not st["owner_id"]:
+                return
+            watched = self.watched_chat(msg.chat_id)
+            if watched is None:
+                return
+            if msg.id > watched.get("last_id", 0):
+                watched["last_id"] = msg.id
+            key_msg = (msg.chat_id, msg.id)
+            if key_msg in self.seen:
+                return
+            text = msg.raw_text
+            city = st.city
+            if not text or is_excluded(text, city.get("stop_words", [])):
+                return
+            found = find_roles(text, city["keywords"])
+            if not found:
+                return
+            self.seen.add(key_msg)
+            sender = await msg.get_sender()
+            if sender is None or getattr(sender, "bot", False):
+                return
+            if self.me_id is None:
+                self.me_id = (await self.user.get_me()).id
+            if sender.id in (self.me_id, st["owner_id"]):
+                return
+            chat = await msg.get_chat()
+            link = message_link(chat, msg.id)
+            if any(r.get("link") == link for r in st["requests"]):
+                return
+
+            key = (sender.id, normalize(text)[:200])
+            now = time.time()
+            self.recent = {k: t for k, t in self.recent.items() if now - t < DUPLICATE_WINDOW}
+            if key in self.recent:
+                return
+            self.recent[key] = now
+
+            info = await self.author_info(msg, sender)
+            roles = sorted(found, key=lambda r: -len(found[r]))  # роль с наибольшим числом совпадений
+            req = {
+                "id": st["next_id"],
+                "status": "new",
+                "ts": int(now),
+                "msg_ts": int(msg.date.timestamp()) if msg.date else int(now),
+                "city": st["active_city"],
+                "role": roles[0],
+                "roles": roles,
+                "words": sum(found.values(), []),
+                "chat": get_display_name(chat),
+                "author": get_display_name(sender) or "без имени",
+                "author_username": info["usernames"][0] if info["usernames"] else None,
+                "author_usernames": info["usernames"],
+                "author_about": info["about"],
+                "author_id": sender.id,
+                "author_is_user": isinstance(sender, User),
+                "link": link,
+                "text": text[:1500],
+                "card": None,
+                "extra": [],
+            }
+            st["next_id"] += 1
+            st["requests"].append(req)
+            st["requests"] = st["requests"][-KEEP_REQUESTS:]
+            st.save()
         await self.send_card(req)
-
+        await self.forward_original(req, msg)
+        await self.spare_copy(req, msg)
         if self.auto_reply_allowed(sender.id):
             asyncio.create_task(self.auto_reply(req, sender))
+
+    # ---------------------------------------------------------- пересылка оригинала
+
+    async def forward_original(self, req, msg):
+        """Пересылает оригинал под карточку: запасной аккаунт -> бот -> основной аккаунт.
+        В пересылке имя автора кликабельно, если он не запретил это в настройках."""
+        if not self.bot_username:
+            return
+        async with self.forward_lock:
+            loop = asyncio.get_running_loop()
+            self.forward_wait = loop.create_future()
+            try:
+                await self.user.forward_messages(self.bot_username, msg)
+                fwd = await asyncio.wait_for(self.forward_wait, timeout=20)
+                out = await self.bot.forward_messages(self.st["owner_id"], fwd)
+                req["extra"] = req.get("extra", []) + [out.id]
+                self.st.save()
+            except Exception as e:
+                log.info("Оригинал запроса №%s не переслан: %s", req["id"], e)
+            finally:
+                self.forward_wait = None
+
+    async def spare_copy(self, req, msg):
+        """Копия запроса в «Избранное» запасного аккаунта: оригинал, ссылка, общий шаблон."""
+        if not self.st.get("spare_copies", True):
+            return
+        e = html.escape
+        names = req.get("author_usernames") or []
+        template = self.general_template()
+        lines = [
+            f"🔔 <b>Запрос №{req['id']}</b> · {e(', '.join(ROLE_SHORT[r] for r in req.get('roles', [req['role']])))}",
+            f"Чат: {e(req['chat'])}",
+            f"От: {e(req['author'])}" + (f" · <code>@{e(names[0])}</code>" if names else " · ника нет"),
+            f'<a href="{req["link"]}">🔗 Открыть сообщение в чате</a>',
+        ]
+        if names:
+            lines.append(f'<a href="https://t.me/{names[0]}?text={quote(template)}">✍️ Открыть личку с шаблоном</a>')
+        lines.append("\nШаблон ниже: нажмите на него, чтобы скопировать. Отправляйте сами, после проверки.")
+        try:
+            try:
+                await self.user.forward_messages("me", msg)
+            except Exception as ex:
+                log.info("Оригинал в Избранное не переслан: %s", ex)
+            await self.user.send_message("me", "\n".join(lines), parse_mode="html", link_preview=False)
+            await self.user.send_message("me", f"<code>{e(template)}</code>", parse_mode="html")
+        except Exception as ex:
+            log.info("Копия запроса №%s в Избранное не отправлена: %s", req["id"], ex)
+
+    def general_template(self):
+        t = self.st.get("general_template")
+        if t:
+            return t
+        return f"Здравствуйте! Увидел, что вы ищете мастера. Рекомендую: @{self.owner_username}"
+
+    # ---------------------------------------------------------- проверка чатов вручную
+
+    async def poll_worker(self):
+        """Каждые 3 минуты сама проверяет новые сообщения в чатах (Telegram присылает не всё)."""
+        while True:
+            await asyncio.sleep(POLL_EVERY)
+            if self.st["paused"] or not self.st["owner_id"]:
+                continue
+            for chat in list(self.st.city["chats"]):
+                if chat.get("status") != "ok" or not chat.get("peer_id"):
+                    continue
+                try:
+                    last = chat.get("last_id")
+                    if not last:
+                        latest = await self.user.get_messages(chat["peer_id"], limit=1)
+                        chat["last_id"] = latest[0].id if latest else 0
+                        continue
+                    msgs = await self.user.get_messages(chat["peer_id"], min_id=last, limit=200)
+                    for m in reversed(msgs):
+                        await self.process_message(m)
+                        chat["last_id"] = max(chat.get("last_id", 0), m.id)
+                except Exception as e:
+                    log.info("Проверка чата %s: %s", chat.get("title") or chat["link"], e)
+                await asyncio.sleep(2)
+            self.st.save()
+
+    async def scan_history(self):
+        """Кнопка «Проверить последние 24 часа»."""
+        if self.scanning:
+            return "Проверка уже идёт, подождите."
+        self.scanning = True
+        before = self.st["next_id"]
+        cutoff = time.time() - HISTORY_HOURS * 3600
+        try:
+            for chat in list(self.st.city["chats"]):
+                if chat.get("status") != "ok" or not chat.get("peer_id"):
+                    continue
+                try:
+                    n = 0
+                    async for m in self.user.iter_messages(chat["peer_id"], limit=HISTORY_MAX_PER_CHAT):
+                        if m.date and m.date.timestamp() < cutoff:
+                            break
+                        n += 1
+                        await self.process_message(m)
+                except Exception as e:
+                    log.info("История чата %s: %s", chat.get("title") or chat["link"], e)
+                await asyncio.sleep(3)
+        finally:
+            self.scanning = False
+        return f"🔎 Проверка за {HISTORY_HOURS} ч. закончена. Новых запросов: {self.st['next_id'] - before}."
 
     async def author_info(self, event, sender):
         """Собирает всё, что видно в профиле автора: ники, телефон, «о себе»."""
@@ -322,12 +496,12 @@ class Helper:
         if names:
             name_link = f'<a href="https://t.me/{names[0]}">{e(req["author"])}</a>'
         elif req.get("author_is_user", True):
-            name_link = f'<a href="tg://openmessage?user_id={uid}">{e(req["author"])}</a>'
+            name_link = e(req["author"])
         else:
             name_link = e(req["author"])
 
         lines = [
-            f"🔔 <b>Запрос №{req['id']} · {e(ROLES[req['role']])}</b>",
+            f"🔔 <b>Запрос №{req['id']} · {e(' / '.join(ROLES[r] for r in req.get('roles', [req['role']])))}</b>",
             f"Чат: {e(req['chat'])}",
             "",
             f"👤 От: {name_link}",
@@ -335,12 +509,9 @@ class Helper:
         if names:
             lines.append("Ник: " + ", ".join(f"<code>@{e(n)}</code>" for n in names) + "  (нажмите, чтобы скопировать)")
         else:
-            lines.append("Ника нет. Ответить можно в чате (кнопка ниже) или через профиль по имени.")
-        if req.get("author_phone"):
-            lines.append(f"Телефон: <code>+{e(req['author_phone'].lstrip('+'))}</code>")
+            lines.append("Ника нет. Нажмите на имя в пересланном сообщении ниже или ответьте в чате.")
         if req.get("author_about"):
             lines.append(f"О себе: {e(req['author_about'][:300])}")
-        lines.append(f"ID: <code>{uid}</code>")
         seen = self.st["contacted"].get(str(uid))
         if seen:
             days = int((time.time() - seen) // 86400)
@@ -478,13 +649,14 @@ class Helper:
 
     def scr_requests(self):
         p = self.st.pending()
+        scan = [Button.inline(f"🔎 Проверить последние {HISTORY_HOURS} ч.", b"req:scan")]
         if not p:
-            return "📥 Новых запросов нет.", None
+            return "📥 Новых запросов нет.", [scan]
         lines = [f"📥 Новых запросов: {len(p)}\n"]
         for r in p[-15:]:
             lines.append(f"№{r['id']} · {ROLES[r['role']]} · {r['chat']}\n«{r['text'][:80]}»\n")
         buttons = [[Button.inline("🔄 Показать карточки заново", b"req:again")],
-                   [Button.inline("🧹 Отклонить все", b"req:clear")]]
+                   [Button.inline("🧹 Отклонить все", b"req:clear")], scan]
         return "\n".join(lines), buttons
 
     def scr_scripts(self):
@@ -543,8 +715,11 @@ class Helper:
         rows = [
             [Button.inline("🤖 Выключить автоответ" if st["auto_reply"] else "🤖 Включить автоответ", b"set:auto")],
             [Button.inline("▶️ Продолжить поиск" if st["paused"] else "⏸ Пауза", b"set:pause")],
+            [Button.inline(("📲 Копии на запасной: вкл" if st.get("spare_copies", True) else "📲 Копии на запасной: выкл"), b"set:copies")],
+            [Button.inline("📝 Шаблон для запасного аккаунта", b"set:tpl")],
         ]
-        return "⚙️ Настройки\n\n" + self.status_text(), rows
+        return ("⚙️ Настройки\n\n" + self.status_text() +
+                "\n\n📝 Шаблон для запасного аккаунта:\n" + self.general_template()), rows
 
     # обработка сообщений владельца ------------------------------------------
 
@@ -560,6 +735,11 @@ class Helper:
             await self.show_menu("Привет! Я ваш помощник.\n\n" + self.status_text() +
                                  "\n\nСейчас по одному вступаю в чаты города, это займёт около получаса. "
                                  "Буду сообщать о каждом.")
+            return
+        if self.me_id and sender.id == self.me_id:
+            # пересылка оригинала от запасного аккаунта
+            if self.forward_wait is not None and not self.forward_wait.done():
+                self.forward_wait.set_result(event.message)
             return
         if sender.id != st["owner_id"]:
             await event.reply("Это личный бот.")
@@ -640,6 +820,14 @@ class Helper:
             st.save()
             body, buttons = self.scr_role_words(role)
             await event.respond("✅ Готово.\n\n" + body, buttons=buttons)
+
+        elif a == "template_edit":
+            if text:
+                st["general_template"] = text
+                st.save()
+                await event.respond("✅ Шаблон сохранён:\n\n" + text)
+            else:
+                await event.respond("Шаблон не изменён: пришлите текст.")
 
         elif a == "city_new":
             name = text.strip()[:40]
@@ -822,6 +1010,22 @@ class Helper:
             await show(self.scr_settings())
         elif data == "set:back":
             await show(self.scr_settings())
+        elif data == "set:copies":
+            st["spare_copies"] = not st.get("spare_copies", True)
+            st.save()
+            await event.answer("Копии включены" if st["spare_copies"] else "Копии выключены")
+            await show(self.scr_settings())
+        elif data == "set:tpl":
+            await event.answer()
+            await self.ask(event, {"a": "template_edit"},
+                           "Пришлите новый общий шаблон для запасного аккаунта.\n"
+                           f"Сейчас:\n{self.general_template()}")
+        elif data == "req:scan":
+            await event.answer("Начинаю проверку, это займёт несколько минут")
+            async def go():
+                result = await self.scan_history()
+                await self.bot.send_message(st["owner_id"], result)
+            asyncio.create_task(go())
         elif data == "set:pause":
             st["paused"] = not st["paused"]
             st.save()
@@ -966,11 +1170,15 @@ async def run():
     await bot.start(bot_token=os.environ["BOT_TOKEN"])
 
     h = Helper(user, bot, store, os.environ["OWNER"])
+    h.me_id = (await user.get_me()).id
+    h.bot_username = (await bot.get_me()).username
     user.add_event_handler(h.on_chat_message, events.NewMessage(incoming=True))
+    user.add_event_handler(h.on_chat_message, events.MessageEdited(incoming=True))
     bot.add_event_handler(h.on_bot_message, events.NewMessage(incoming=True))
     bot.add_event_handler(h.on_button, events.CallbackQuery())
 
     asyncio.create_task(h.join_worker())
+    asyncio.create_task(h.poll_worker())
     if store["owner_id"]:
         h.queue_unjoined()
         await h.show_menu("🔄 Помощник перезапущен.\n\n" + h.status_text())
