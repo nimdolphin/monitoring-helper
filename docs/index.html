@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Social Monitor: Privacy Policy</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0e0e10; color: #e8e6e3; font: 16px/1.6 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 26px; letter-spacing: .02em; margin: 0 0 8px; }
+  h2 { font-size: 18px; margin: 32px 0 8px; color: #c9a86a; }
+  p, li { color: #bdbab5; }
+  .muted { color: #7d7a75; font-size: 14px; }
+  #code-box { display: none; background: #18181b; border: 1px solid #2c2c31; border-radius: 12px; padding: 24px; margin-bottom: 40px; }
+  #code { word-break: break-all; font: 15px/1.5 ui-monospace, Menlo, monospace; background: #0e0e10; padding: 14px; border-radius: 8px; color: #fff; }
+  button { margin-top: 16px; width: 100%; padding: 16px; font-size: 18px; font-weight: 600; border: 0; border-radius: 10px; background: #c9a86a; color: #0e0e10; cursor: pointer; }
+  #err { display: none; color: #e57373; }
+</style>
+</head>
+<body>
+<main>
+  <section id="code-box">
+    <h1>Код для бота</h1>
+    <p>Нажмите кнопку, вернитесь в Telegram и отправьте код боту «Мониторинг соцсетей».</p>
+    <div id="code"></div>
+    <button id="copy">Скопировать код</button>
+    <p class="muted">Код действует 1 час и подходит только один раз.</p>
+  </section>
+  <p id="err"></p>
+
+  <h1>Social Monitor: Privacy Policy</h1>
+  <p class="muted">Last updated: December 2026</p>
+
+  <p>Social Monitor is a private tool used by one independent hairdresser to find public posts in which people ask for a hairdresser, barber or hair colorist in the city where he works. It is not offered to the public and has a single user: its owner.</p>
+
+  <h2>What data the app reads</h2>
+  <ul>
+    <li>Threads: public posts returned by keyword search (text, username, link, time), and the public profile and recent public posts of the author, only to understand which city the request is about.</li>
+    <li>Instagram: public posts returned by hashtag search (caption, link, time).</li>
+    <li>Reddit: public posts and comments in selected city communities.</li>
+  </ul>
+
+  <h2>How the data is used</h2>
+  <p>Matching posts are shown to the owner as a private notification in Telegram, with a link to the original post. The owner reads the post and, if appropriate, replies manually from his own account. The app never posts, comments, likes, follows or sends messages on any platform.</p>
+
+  <h2>Storage and sharing</h2>
+  <p>Only the post text, link, author username and time of matching posts are stored, on a private server, for a limited time (the latest 500 notifications). Data is never sold, shared with third parties, used for advertising or used to build profiles.</p>
+
+  <h2>Data deletion</h2>
+  <p>To have any data about you deleted, open an issue at <a href="https://github.com/nimdolphin/monitoring-helper/issues" style="color:#c9a86a">github.com/nimdolphin/monitoring-helper/issues</a> with your username. It will be deleted within 7 days. The app owner can also remove his own data at any time by disconnecting the app in his Threads, Facebook or Instagram settings.</p>
+</main>
+<script>
+  const q = new URLSearchParams(location.search);
+  const code = (q.get("code") || "").split("#")[0];
+  if (code) {
+    document.getElementById("code-box").style.display = "block";
+    document.getElementById("code").textContent = code;
+    document.getElementById("copy").onclick = async () => {
+      try { await navigator.clipboard.writeText(code); } catch (e) {
+        const r = document.createRange(); r.selectNodeContents(document.getElementById("code"));
+        getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy");
+      }
+      document.getElementById("copy").textContent = "Скопировано ✓";
+    };
+  } else if (q.get("error")) {
+    const e = document.getElementById("err");
+    e.style.display = "block";
+    e.textContent = "Доступ не выдан: " + (q.get("error_description") || q.get("error")) + ". Вернитесь в Telegram и попробуйте ещё раз.";
+  }
+</script>
+</body>
+</html>
