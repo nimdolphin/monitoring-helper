@@ -26,10 +26,10 @@ from pathlib import Path
 
 from telethon import Button, TelegramClient, events
 from telethon.errors import FloodWaitError, UserAlreadyParticipantError
-from telethon.tl.functions.channels import JoinChannelRequest
+from telethon.tl.functions.channels import GetParticipantRequest, JoinChannelRequest
 from telethon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
 from telethon.tl.functions.users import GetFullUserRequest
-from telethon.tl.types import ChatInviteAlready, User
+from telethon.tl.types import Channel, ChatInviteAlready, InputPeerSelf, User
 from telethon.utils import get_display_name, get_peer_id
 
 BASE = Path(__file__).resolve().parent
@@ -50,6 +50,7 @@ JOIN_DELAY = (40, 90)         # пауза между вступлениями �
 DUPLICATE_WINDOW = 6 * 3600   # одинаковый текст от того же человека не присылать повторно
 KEEP_REQUESTS = 500
 POLL_EVERY = 180              # проверять чаты каждые 3 минуты
+HEALTH_EVERY = 6 * 3600       # проверять доступ к чатам каждые 6 часов
 HISTORY_HOURS = 24            # кнопка «проверить последние 24 часа»
 HISTORY_MAX_PER_CHAT = 3000
 
@@ -258,8 +259,10 @@ class Helper:
             await asyncio.sleep(random.randint(*JOIN_DELAY))
 
     def queue_unjoined(self):
+        # чаты с ❌ сами не трогаем: вступить заново можно кнопкой
         for chat in self.st.city["chats"]:
-            self.enqueue(chat)
+            if chat.get("status") not in ("lost", "error"):
+                self.enqueue(chat)
         self.st.save()
 
     def enqueue(self, chat):
@@ -408,6 +411,104 @@ class Helper:
 
     # ---------------------------------------------------------- проверка чатов вручную
 
+    # ---------------------------------------------------------- доступ к чатам
+
+    ACCESS_ERRORS = {
+        "ChannelPrivateError": "запасной аккаунт удалили или забанили, или чат стал закрытым",
+        "UserNotParticipantError": "запасного аккаунта больше нет в участниках",
+        "UserBannedInChannelError": "запасной аккаунт забанили в чате",
+        "ChatForbiddenError": "нет доступа к чату",
+        "ChannelInvalidError": "чат удалён или ссылка неверна",
+        "ChatIdInvalidError": "чат не найден",
+        "PeerIdInvalidError": "чат не найден",
+        "InviteHashExpiredError": "ссылка-приглашение устарела",
+        "UsernameNotOccupiedError": "чат с таким именем не существует",
+        "UsernameInvalidError": "чат с таким именем не существует",
+    }
+
+    def access_reason(self, exc):
+        return self.ACCESS_ERRORS.get(type(exc).__name__)
+
+    async def mark_lost(self, chat, reason):
+        """Чат перестал работать: ставим ❌ и сообщаем один раз."""
+        was_ok = chat.get("status") == "ok"
+        chat["status"] = "lost"
+        chat["error"] = reason
+        chat["checked"] = int(time.time())
+        self.st.save()
+        if was_ok and self.st["owner_id"]:
+            key = self.chat_key(chat)
+            await self.bot.send_message(
+                self.st["owner_id"],
+                f"❌ Чат «{chat.get('title') or chat['link']}» перестал работать: {reason}.\n"
+                "Поиск в нём не идёт. Можно вступить в него снова или убрать из списка.",
+                buttons=[[Button.inline("🔄 Вступить заново", f"cj:{key}".encode()),
+                          Button.inline("🗑 Убрать", f"cd:{key}".encode())]])
+
+    async def check_chat(self, chat):
+        """Проверяет, что запасной аккаунт всё ещё в чате и может его читать. True — всё хорошо."""
+        if not chat.get("peer_id"):
+            return False
+        try:
+            entity = await self.user.get_entity(chat["peer_id"])
+            if isinstance(entity, Channel):
+                if getattr(entity, "left", False):
+                    raise type("UserNotParticipantError", (Exception,), {})()
+                await self.user(GetParticipantRequest(entity, InputPeerSelf()))
+            elif getattr(entity, "left", False) or getattr(entity, "deactivated", False):
+                raise type("ChatForbiddenError", (Exception,), {})()
+            await self.user.get_messages(entity, limit=1)
+        except FloodWaitError as e:
+            await asyncio.sleep(e.seconds + 5)
+            return chat.get("status") == "ok"
+        except Exception as e:
+            reason = self.access_reason(e)
+            if reason:
+                await self.mark_lost(chat, reason)
+                return False
+            log.info("Проверка доступа %s: %s", chat.get("title") or chat["link"], e)
+            return chat.get("status") == "ok"   # сбой сети и т.п. — статус не меняем
+        if chat.get("status") != "ok":
+            chat.pop("error", None)
+        chat["status"] = "ok"
+        chat["checked"] = int(time.time())
+        self.st.save()
+        return True
+
+    async def check_all_chats(self):
+        ok = bad = 0
+        for chat in list(self.st.city["chats"]):
+            if chat.get("status") in ("queued", "wait"):
+                continue
+            if not chat.get("peer_id"):
+                bad += 1
+                continue
+            if await self.check_chat(chat):
+                ok += 1
+            else:
+                bad += 1
+            await asyncio.sleep(random.randint(3, 8))
+        return ok, bad
+
+    async def health_worker(self):
+        """При запуске и потом каждые 6 часов проверяет доступ ко всем чатам."""
+        await asyncio.sleep(90)
+        while True:
+            if self.st["owner_id"]:
+                try:
+                    await self.check_all_chats()
+                except Exception as e:
+                    log.info("Проверка чатов: %s", e)
+            await asyncio.sleep(HEALTH_EVERY)
+
+    def chat_key(self, chat):
+        """Короткий постоянный ключ чата для кнопок (не зависит от места в списке)."""
+        kind, value = parse_link(chat["link"])
+        return (("+" if kind == "invite" else "") + value)[:50]
+
+    def find_chat(self, key):
+        return next((c for c in self.st.city["chats"] if self.chat_key(c) == key), None)
+
     async def poll_worker(self):
         """Каждые 3 минуты сама проверяет новые сообщения в чатах (Telegram присылает не всё)."""
         while True:
@@ -427,8 +528,14 @@ class Helper:
                     for m in reversed(msgs):
                         await self.process_message(m)
                         chat["last_id"] = max(chat.get("last_id", 0), m.id)
+                except FloodWaitError as e:
+                    await asyncio.sleep(e.seconds + 5)
                 except Exception as e:
-                    log.info("Проверка чата %s: %s", chat.get("title") or chat["link"], e)
+                    reason = self.access_reason(e)
+                    if reason:
+                        await self.mark_lost(chat, reason)
+                    else:
+                        log.info("Проверка чата %s: %s", chat.get("title") or chat["link"], e)
                 await asyncio.sleep(2)
             self.st.save()
 
@@ -451,7 +558,11 @@ class Helper:
                         n += 1
                         await self.process_message(m)
                 except Exception as e:
-                    log.info("История чата %s: %s", chat.get("title") or chat["link"], e)
+                    reason = self.access_reason(e)
+                    if reason:
+                        await self.mark_lost(chat, reason)
+                    else:
+                        log.info("История чата %s: %s", chat.get("title") or chat["link"], e)
                 await asyncio.sleep(3)
         finally:
             self.scanning = False
@@ -675,14 +786,18 @@ class Helper:
         rows.append([Button.inline("« Назад", b"s:")])
         return f"{ROLES[role]}: скриптов {len(scripts)}. Нажмите на скрипт, чтобы посмотреть или изменить.", rows
 
+    CHAT_ICON = {"ok": "✅", "queued": "⏳", "wait": "⏳", "checking": "⏳", "error": "❌", "lost": "❌"}
+
     def scr_chats(self):
         c = self.st.city
-        icon = {"ok": "✅", "queued": "⏳", "wait": "⏳", "error": "⚠️"}
-        rows = [[Button.inline(f"{icon.get(x.get('status'), '⏳')} {x.get('title') or x['link']}", f"c:{i}".encode())]
-                for i, x in enumerate(c["chats"])]
-        rows.append([Button.inline("➕ Добавить чаты", b"ca")])
+        rows = [[Button.inline(f"{self.CHAT_ICON.get(x.get('status'), '⏳')} {x.get('title') or x['link']}",
+                               f"c:{self.chat_key(x)}".encode())] for x in c["chats"]]
+        rows.append([Button.inline("➕ Добавить чаты", b"ca"), Button.inline("🔄 Проверить все", b"call")])
+        ok = sum(1 for x in c["chats"] if x.get("status") == "ok")
+        bad = sum(1 for x in c["chats"] if x.get("status") in ("error", "lost"))
         return (f"💬 Чаты города {self.st['active_city']}: {len(c['chats'])}\n"
-                "✅ работает · ⏳ вступаю · ⚠️ ошибка\nНажмите на чат, чтобы убрать его."), rows
+                f"✅ работает: {ok} · ❌ не работает: {bad}\n"
+                "⏳ вступаю или проверяю\n\nНажмите на чат, чтобы увидеть подробности."), rows
 
     def scr_words(self):
         c = self.st.city
@@ -945,18 +1060,70 @@ class Helper:
 
         # --- чаты
         elif cmd == "c":
-            i = int(arg)
-            chat = st.city["chats"][i]
-            err = f"\nОшибка: {chat['error']}" if chat.get("error") else ""
-            await show((f"Чат: {chat.get('title') or chat['link']}\nСсылка: {chat['link']}{err}\n\nУбрать его из списка?",
-                        [[Button.inline("🗑 Да, убрать", f"cd:{i}".encode()), Button.inline("« Нет", b"c-back")]]))
+            chat = self.find_chat(arg)
+            if not chat:
+                await event.answer("Этого чата уже нет в списке")
+                await show(self.scr_chats())
+                return
+            st_label = {"ok": "✅ работает", "error": "❌ не работает", "lost": "❌ не работает"}.get(
+                chat.get("status"), "⏳ вступаю или проверяю")
+            lines = [f"Чат: {chat.get('title') or chat['link']}", f"Ссылка: {chat['link']}", f"Состояние: {st_label}"]
+            if chat.get("error") and chat.get("status") in ("error", "lost"):
+                lines.append(f"Причина: {chat['error']}")
+            if chat.get("checked"):
+                lines.append("Проверен: " + time.strftime("%d.%m %H:%M", time.localtime(chat["checked"])) + " (время сервера)")
+            buttons = [[Button.inline("🔄 Проверить", f"cc:{arg}".encode())]]
+            if chat.get("status") in ("error", "lost"):
+                buttons[0].append(Button.inline("↪️ Вступить заново", f"cj:{arg}".encode()))
+            buttons.append([Button.inline("🗑 Убрать из списка", f"cd:{arg}".encode()), Button.inline("« Назад", b"c-back")])
+            await show(("\n".join(lines), buttons))
+        elif cmd == "cc":
+            chat = self.find_chat(arg)
+            if chat:
+                await event.answer("Проверяю...")
+                ok = await self.check_chat(chat) if chat.get("peer_id") else False
+                await self.bot.send_message(st["owner_id"], f"{'✅ Работает' if ok else '❌ Не работает'}: "
+                                            f"{chat.get('title') or chat['link']}" +
+                                            ("" if ok else f"\nПричина: {chat.get('error') or 'чат ещё не подключён'}"))
+            else:
+                await event.answer("Этого чата уже нет в списке")
+        elif cmd == "cj":
+            chat = self.find_chat(arg)
+            if chat:
+                chat["status"] = "queued"
+                chat.pop("error", None)
+                self.enqueue(chat)
+                st.save()
+                await event.answer("Пробую вступить заново, сообщу результат")
+            else:
+                await event.answer("Этого чата уже нет в списке")
+        elif data == "call":
+            await event.answer("Проверяю все чаты, это займёт пару минут")
+            async def go():
+                ok, bad = await self.check_all_chats()
+                await self.bot.send_message(st["owner_id"], f"🔄 Проверка закончена: ✅ работает {ok}, ❌ не работает {bad}.",
+                                            buttons=[[Button.inline("💬 Открыть список чатов", b"c-back")]])
+            asyncio.create_task(go())
         elif cmd == "cd":
             chats = st.city["chats"]
-            i = int(arg)
-            if i < len(chats):
-                chats.pop(i)
+            chat = self.find_chat(arg)
+            if chat:
+                chats.remove(chat)
+                self.removed_chat = chat
                 st.save()
             await event.answer("Чат убран")
+            body, buttons = self.scr_chats()
+            if chat:
+                body = f"🗑 Убран: {chat.get('title') or chat['link']}\n\n" + body
+                buttons.insert(0, [Button.inline("↩️ Вернуть", b"cundo")])
+            await show((body, buttons))
+        elif data == "cundo":
+            chat = getattr(self, "removed_chat", None)
+            if chat and chat not in st.city["chats"]:
+                st.city["chats"].append(chat)
+                self.removed_chat = None
+                st.save()
+                await event.answer("Чат возвращён")
             await show(self.scr_chats())
         elif data == "c-back":
             await show(self.scr_chats())
@@ -1179,6 +1346,7 @@ async def run():
 
     asyncio.create_task(h.join_worker())
     asyncio.create_task(h.poll_worker())
+    asyncio.create_task(h.health_worker())
     if store["owner_id"]:
         h.queue_unjoined()
         await h.show_menu("🔄 Помощник перезапущен.\n\n" + h.status_text())
