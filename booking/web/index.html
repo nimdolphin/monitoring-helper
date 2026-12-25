@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>%TITLE%</title>
+<meta property="og:title" content="%TITLE%">
+<meta property="og:description" content="Online booking: services, prices and free times.">
+<meta property="og:image" content="%IMAGE%">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app"><p class="load">Загружаю… Loading…</p></main>
+<script>
+// Внутри Telegram нужен его скрипт. В обычном браузере (ссылка из WhatsApp) его не ждём: в некоторых странах telegram.org закрыт.
+let stored = "";
+try { stored = sessionStorage.getItem("__telegram__initParams") || ""; } catch (e) { /* хранилище закрыто */ }
+window.WEB = !(/tgWebApp/.test(location.hash) || /[?&]tg=1/.test(location.search) || stored || window.TelegramWebviewProxy);
+for (const src of [...(window.WEB ? [] : ["https://telegram.org/js/telegram-web-app.js"]), "common.js", "en.js", "warp.js", "app.js"]) {
+  const s = document.createElement("script");
+  s.src = src; s.async = false;      // выполняются по порядку
+  document.body.append(s);
+}
+</script>
+</body>
+</html>

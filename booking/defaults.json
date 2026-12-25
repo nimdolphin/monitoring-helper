@@ -1,0 +1,1028 @@
+{
+ "settings": {
+  "title_back": "Online",
+  "title": "Запись",
+  "name": "Вадим",
+  "tagline": "Дананг",
+  "ask_phone": true,
+  "home_photo": "img/home.jpg",
+  "address": "87 Hồ Xuân Hương, Дананг",
+  "way": "Как найти: лестница при входе в аптеку.\nПоднимитесь на 2-й этаж.\nДверь справа. Комната 2.",
+  "address_photo": "img/entrance.jpg",
+  "map_url": "https://maps.app.goo.gl/ffNsuPu7X47jAJfC6",
+  "instagram": "https://www.instagram.com/vadim_khatipov",
+  "contact": "",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "currency": "₫",
+  "day_start": 660,
+  "day_end": 1260,
+  "color_end": 1320,
+  "lead_minutes": 60,
+  "horizon_days": 60,
+  "remind_at": 1230,
+  "text_hello": "Здравствуйте! Воспользуйтесь моей онлайн-записью: там услуги, цены и свободное время.\n\nЕсли не найдёте подходящего времени, напишите мне лично, и мы договоримся.",
+  "text_other": "Здесь показано время, которое бот подобрал автоматически. Если ничего не подошло, напишите, когда вам удобно: я посмотрю сам, и мы договоримся лично.",
+  "text_booked": "Готово, {имя}, вы записаны.\n\n{услуга}\n{дата}, {время}\n{цена}\n{адрес}\n\nНакануне пришлю напоминание. Отменить или перенести запись можно до конца дня накануне.",
+  "text_remind": "{имя}, напоминаю: завтра, {дата}, в {начало} жду вас.\n\n{услуга}\n{адрес}\n\nЕсли планы поменялись, перенести или отменить запись можно сегодня до конца дня.",
+  "len_note": "Стоимость зависит от расхода материала. На него влияют густота и тип волос, а также стрижка: градуированная или в одну длину.",
+  "text_prep_complex": "{имя}, чтобы процесс окрашивания прошёл максимально быстро, волосы должны быть рассыпчатыми.\n\n• Помойте голову не раньше чем за 8 часов до визита.\n• Сделайте уход, который смывается водой: маску или кондиционер.\n• После мытья не наносите ничего несмываемого: кремы, лаки, сухой шампунь.",
+  "text_prep_blond": "{имя}, перед Total Blonde мыть голову не нужно, особенно если кожа головы чувствительная.\n\nОсветляющий состав наносится прямо на кожу головы. Он щелочной и может её раздражать, а свежевымытая кожа реагирует сильнее.\n\nЛучше всего помыть голову за 2–3 дня до визита.",
+  "web_on": true,
+  "whatsapp": ""
+ },
+ "sections": [
+  {
+   "id": "cut",
+   "title": "Стрижки",
+   "sub": "Женские стрижки",
+   "text": "",
+   "photo": "img/scissors-tile.jpg",
+   "hero": "img/roundbrush.jpg",
+   "steps": []
+  },
+  {
+   "id": "color",
+   "title": "Окрашивания",
+   "sub": "Корни, один тон, сложные техники",
+   "text": "",
+   "photo": "img/tubes.jpg",
+   "hero": "img/tubes.jpg",
+   "steps": []
+  },
+  {
+   "id": "barber",
+   "title": "Барберинг",
+   "sub": "Мужские стрижки",
+   "text": "",
+   "photo": "img/barber-tile.jpg",
+   "hero": "img/barber.jpg",
+   "steps": []
+  }
+ ],
+ "services": [
+  {
+   "id": "men",
+   "section": "barber",
+   "name": "Мужская стрижка",
+   "desc": "",
+   "includes": "",
+   "photo": "img/barber.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "men1",
+     "name": "Только стрижка",
+     "dur": 75,
+     "price": 650000,
+     "from": false,
+     "kind": "cut",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    },
+    {
+     "id": "men4",
+     "name": "Осветление волос",
+     "dur": 240,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    },
+    {
+     "id": "men3",
+     "name": "Окрашивание в один тон",
+     "dur": 180,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    },
+    {
+     "id": "men5",
+     "name": "Камуфляж седины",
+     "dur": 120,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    }
+   ],
+   "extras": [
+    {
+     "id": "beard",
+     "name": "Стрижка бороды",
+     "dur": 15,
+     "dur_color": 30,
+     "price": null
+    },
+    {
+     "id": "wax",
+     "name": "Удаление волос воском",
+     "dur": 0,
+     "dur_color": 0,
+     "price": 150000
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "waxing",
+   "section": "barber",
+   "name": "Удаление волос воском",
+   "desc": "Нос и уши.",
+   "includes": "",
+   "photo": "img/barber.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "wax1",
+     "name": "Удаление волос воском",
+     "dur": 15,
+     "price": 150000,
+     "from": false,
+     "kind": "cut",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    }
+   ],
+   "extras": [],
+   "note": ""
+  },
+  {
+   "id": "women",
+   "section": "cut",
+   "name": "Женская стрижка",
+   "desc": "",
+   "includes": "",
+   "photo": "img/roundbrush.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "women1",
+     "name": "Только стрижка",
+     "dur": 90,
+     "price": 750000,
+     "from": false,
+     "kind": "cut",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    },
+    {
+     "id": "women2",
+     "name": "Окрашивание корней",
+     "dur": 180,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [
+      "women1",
+      "roots1"
+     ],
+     "durs": null
+    },
+    {
+     "id": "women3",
+     "name": "Окрашивание в один тон",
+     "dur": 180,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": true,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [
+      "women1",
+      "tone1"
+     ],
+     "durs": null
+    },
+    {
+     "id": "women5",
+     "name": "Тонирование",
+     "dur": 150,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": true,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [
+      "women1",
+      "toning1"
+     ],
+     "durs": null
+    },
+    {
+     "id": "women4",
+     "name": "Сложное окрашивание",
+     "dur": 420,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": true,
+     "by_length": true,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "complex",
+     "sum_of": [
+      "women1",
+      "complex1"
+     ],
+     "durs": [
+      300,
+      360,
+      420
+     ]
+    },
+    {
+     "id": "women9",
+     "name": "Total Blonde",
+     "dur": 270,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": true,
+     "by_length": true,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "blond",
+     "sum_of": [
+      "women1",
+      "blond1"
+     ],
+     "durs": null
+    },
+    {
+     "id": "women6",
+     "name": "Контуринг",
+     "dur": 270,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [
+      "women1",
+      "contour1"
+     ],
+     "durs": null
+    },
+    {
+     "id": "women8",
+     "name": "Осветление корней с тонированием",
+     "dur": 225,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": true,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [
+      "women1",
+      "rootlight2"
+     ],
+     "durs": null
+    }
+   ],
+   "extras": [],
+   "note": ""
+  },
+  {
+   "id": "fringe",
+   "section": "cut",
+   "name": "Коррекция чёлки",
+   "desc": "",
+   "includes": "",
+   "photo": "img/scissors.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "fringe1",
+     "name": "Коррекция чёлки",
+     "dur": 30,
+     "price": 300000,
+     "from": false,
+     "kind": "cut",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    }
+   ],
+   "extras": [],
+   "note": "Только на чистые волосы"
+  },
+  {
+   "id": "roots",
+   "section": "color",
+   "name": "Окрашивание корней",
+   "desc": "",
+   "includes": "",
+   "photo": "img/brushes.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "roots1",
+     "name": "Только корни",
+     "dur": 135,
+     "price": 1000000,
+     "from": true,
+     "kind": "color",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": 1400000,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    },
+    {
+     "id": "roots2",
+     "name": "Стрижка",
+     "dur": 180,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [
+      "women1",
+      "roots1"
+     ],
+     "durs": null
+    }
+   ],
+   "extras": [],
+   "note": ""
+  },
+  {
+   "id": "tone",
+   "section": "color",
+   "name": "Окрашивание в один тон",
+   "desc": "",
+   "includes": "",
+   "photo": "img/shelf.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "tone1",
+     "name": "Только окрашивание",
+     "dur": 150,
+     "price": null,
+     "from": true,
+     "kind": "color",
+     "complex": false,
+     "by_length": true,
+     "prices": [
+      1200000,
+      1600000,
+      2000000
+     ],
+     "price_to": null,
+     "prices_to": [
+      1600000,
+      2000000,
+      2500000
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    },
+    {
+     "id": "tone2",
+     "name": "Стрижка",
+     "dur": 180,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": true,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [
+      "women1",
+      "tone1"
+     ],
+     "durs": null
+    }
+   ],
+   "extras": [],
+   "note": ""
+  },
+  {
+   "id": "toning",
+   "section": "color",
+   "name": "Тонирование",
+   "desc": "",
+   "includes": "",
+   "photo": "img/toning.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "toning1",
+     "name": "Только тонирование",
+     "dur": 135,
+     "price": null,
+     "from": true,
+     "kind": "color",
+     "complex": false,
+     "by_length": true,
+     "prices": [
+      1200000,
+      1600000,
+      2000000
+     ],
+     "price_to": null,
+     "prices_to": [
+      1600000,
+      2000000,
+      2500000
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    },
+    {
+     "id": "toning2",
+     "name": "Стрижка",
+     "dur": 150,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": true,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [
+      "women1",
+      "toning1"
+     ],
+     "durs": null
+    }
+   ],
+   "extras": [],
+   "note": ""
+  },
+  {
+   "id": "complex",
+   "section": "color",
+   "name": "Сложное окрашивание",
+   "desc": "AirTouch, балаяж, мелирование.",
+   "includes": "",
+   "photo": "img/strands.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "complex1",
+     "name": "Только окрашивание",
+     "dur": 360,
+     "price": null,
+     "from": true,
+     "kind": "color",
+     "complex": true,
+     "by_length": true,
+     "prices": [
+      2100000,
+      3150000,
+      4250000
+     ],
+     "price_to": null,
+     "prices_to": [
+      3150000,
+      4250000,
+      5000000
+     ],
+     "prep": "complex",
+     "sum_of": [],
+     "durs": [
+      240,
+      300,
+      360
+     ]
+    },
+    {
+     "id": "complex2",
+     "name": "Стрижка",
+     "dur": 420,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": true,
+     "by_length": true,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "complex",
+     "sum_of": [
+      "women1",
+      "complex1"
+     ],
+     "durs": [
+      300,
+      360,
+      420
+     ]
+    }
+   ],
+   "extras": [],
+   "note": ""
+  },
+  {
+   "id": "blond",
+   "section": "color",
+   "name": "Total Blonde",
+   "desc": "Обесцвечивание корней порошком. Если нужно обесцветить волосы по всей длине, перейдите в раздел «Сложное окрашивание».",
+   "includes": "",
+   "photo": "img/powder.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "blond1",
+     "name": "Только окрашивание",
+     "dur": 270,
+     "price": null,
+     "from": true,
+     "kind": "color",
+     "complex": true,
+     "by_length": true,
+     "prices": [
+      2000000,
+      2500000,
+      3000000
+     ],
+     "price_to": null,
+     "prices_to": [
+      2500000,
+      3000000,
+      3500000
+     ],
+     "prep": "blond",
+     "sum_of": [],
+     "durs": null
+    },
+    {
+     "id": "blond2",
+     "name": "Стрижка",
+     "dur": 270,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": true,
+     "by_length": true,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "blond",
+     "sum_of": [
+      "women1",
+      "blond1"
+     ],
+     "durs": null
+    }
+   ],
+   "extras": [],
+   "note": ""
+  },
+  {
+   "id": "contour",
+   "section": "color",
+   "name": "Контуринг",
+   "desc": "Контуринг – это осветление прядей в зоне чёлки, висков и затылка. В некоторых случаях можно осветлить только чёлку и виски. Что подойдёт вам, обсудите с мастером.",
+   "includes": "",
+   "photo": "img/shelf.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "contour1",
+     "name": "Только контуринг",
+     "dur": 270,
+     "price": 2100000,
+     "from": true,
+     "kind": "color",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": 3150000,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    },
+    {
+     "id": "contour2",
+     "name": "Стрижка",
+     "dur": 270,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [
+      "women1",
+      "contour1"
+     ],
+     "durs": null
+    }
+   ],
+   "extras": [],
+   "note": ""
+  },
+  {
+   "id": "rootlight",
+   "section": "color",
+   "name": "Осветление корней с тонированием",
+   "desc": "Осветление корней краской спецблонд, затем тонирование. Если нужно обесцвечивание порошком, выберите Total Blonde.",
+   "includes": "",
+   "photo": "img/wash.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "rootlight2",
+     "name": "Только осветление",
+     "dur": 180,
+     "price": null,
+     "from": true,
+     "kind": "color",
+     "complex": false,
+     "by_length": true,
+     "prices": [
+      1500000,
+      2000000,
+      2450000
+     ],
+     "price_to": null,
+     "prices_to": [
+      2000000,
+      2450000,
+      3000000
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    },
+    {
+     "id": "rootlight4",
+     "name": "Стрижка",
+     "dur": 225,
+     "price": null,
+     "from": false,
+     "kind": "color",
+     "complex": false,
+     "by_length": true,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [
+      "women1",
+      "rootlight2"
+     ],
+     "durs": null
+    }
+   ],
+   "extras": [],
+   "note": ""
+  },
+  {
+   "id": "consult",
+   "section": "color",
+   "name": "Консультация",
+   "desc": "Консультация проходит лично или онлайн, в переписке. Для личной встречи выберите время.\n\nДля онлайн-консультации напишите мне и пришлите:\n\n• 3–4 фото волос при хорошем дневном свете. Сделайте пробор от макушки вниз, за ухо. Хотя бы на одном фото должна быть видна вся длина.\n• 1–2 фото желаемого результата.",
+   "includes": "",
+   "photo": "img/bottles.jpg",
+   "active": true,
+   "variants": [
+    {
+     "id": "consult1",
+     "name": "Консультация",
+     "dur": 15,
+     "price": null,
+     "from": false,
+     "kind": "cut",
+     "complex": false,
+     "by_length": false,
+     "prices": [
+      null,
+      null,
+      null
+     ],
+     "price_to": null,
+     "prices_to": [
+      null,
+      null,
+      null
+     ],
+     "prep": "",
+     "sum_of": [],
+     "durs": null
+    }
+   ],
+   "extras": [],
+   "note": ""
+  }
+ ],
+ "works": [],
+ "en": {
+  "87 Hồ Xuân Hương, Дананг": "87 Hồ Xuân Hương, Da Nang",
+  "Как найти: лестница при входе в аптеку.\nПоднимитесь на 2-й этаж.\nДверь справа. Комната 2.": "How to find us: the stairs are at the pharmacy entrance.\nGo up to the 2nd floor.\nThe door is on the right. Room 2.",
+  "Запись": "Booking",
+  "Вадим": "Vadim",
+  "Дананг": "Da Nang",
+  "Стрижки": "Haircuts",
+  "Женские стрижки": "Women’s haircuts",
+  "Окрашивания": "Hair color",
+  "Корни, один тон, сложные техники": "Roots, single tone, complex techniques",
+  "Барберинг": "Barbering",
+  "Мужские стрижки": "Men’s haircuts",
+  "Мужская стрижка": "Men’s haircut",
+  "Осветление волос": "Hair lightening",
+  "Окрашивание в один тон": "Single-tone color",
+  "Камуфляж седины": "Gray blending",
+  "Стрижка бороды": "Beard trim",
+  "Удаление волос воском": "Wax hair removal",
+  "Нос и уши.": "Nose and ears.",
+  "Женская стрижка": "Women’s haircut",
+  "Окрашивание корней": "Root color",
+  "Тонирование": "Toning",
+  "Сложное окрашивание": "Complex color",
+  "Контуринг": "Contouring",
+  "Коррекция чёлки": "Bangs trim",
+  "Стрижка": "Haircut",
+  "Осветление корней с тонированием": "Root lightening with toning",
+  "Консультация": "Consultation",
+  "AirTouch, балаяж, мелирование.": "AirTouch, balayage, highlights.",
+  "Контуринг – это осветление прядей в зоне чёлки, висков и затылка. В некоторых случаях можно осветлить только чёлку и виски. Что подойдёт вам, обсудите с мастером.": "Contouring is lightening the strands around the bangs, temples and nape. In some cases only the bangs and temples are lightened. Please discuss with Vadim what suits you best.",
+  "Консультация проходит лично или онлайн, в переписке. Для личной встречи выберите время.\n\nДля онлайн-консультации напишите мне и пришлите:\n\n• 3–4 фото волос при хорошем дневном свете. Сделайте пробор от макушки вниз, за ухо. Хотя бы на одном фото должна быть видна вся длина.\n• 1–2 фото желаемого результата.": "The consultation can be in person or online, by chat. For an in-person visit, choose a time.\n\nFor an online consultation, message me and send:\n\n• 3–4 photos of your hair in good daylight. Part your hair from the crown down, behind the ear. At least one photo should show the full length.\n• 1–2 photos of the result you want.",
+  "Стоимость зависит от расхода материала. На него влияют густота и тип волос, а также стрижка: градуированная или в одну длину.": "The price depends on how much product is used. This is affected by hair thickness and type, and by the haircut: layered or one length.",
+  "Здесь показано время, которое бот подобрал автоматически. Если ничего не подошло, напишите, когда вам удобно: я посмотрю сам, и мы договоримся лично.": "The times shown here are picked by the bot automatically. If none of them work, tell me when it suits you: I will check myself and we will arrange it personally.",
+  "Готово, {имя}, вы записаны.\n\n{услуга}\n{дата}, {время}\n{цена}\n{адрес}\n\nНакануне пришлю напоминание. Отменить или перенести запись можно до конца дня накануне.": "Done, {имя}, you are booked.\n\n{услуга}\n{дата}, {время}\n{цена}\n{адрес}\n\nI will send a reminder the day before. You can cancel or reschedule until the end of the day before your visit.",
+  "{имя}, напоминаю: завтра, {дата}, в {начало} жду вас.\n\n{услуга}\n{адрес}\n\nЕсли планы поменялись, перенести или отменить запись можно сегодня до конца дня.": "{имя}, a reminder: I am expecting you tomorrow, {дата}, at {начало}.\n\n{услуга}\n{адрес}\n\nIf your plans have changed, you can reschedule or cancel until the end of today.",
+  "{имя}, чтобы процесс окрашивания прошёл максимально быстро, волосы должны быть рассыпчатыми.\n\n• Помойте голову не раньше чем за 8 часов до визита.\n• Сделайте уход, который смывается водой: маску или кондиционер.\n• После мытья не наносите ничего несмываемого: кремы, лаки, сухой шампунь.": "{имя}, to make the coloring go as quickly as possible, your hair should be loose and free of products.\n\n• Wash your hair no earlier than 8 hours before your visit.\n• Use a rinse-off treatment: a mask or a conditioner.\n• After washing, do not apply anything leave-in: creams, hairspray, dry shampoo.",
+  "{имя}, перед Total Blonde мыть голову не нужно, особенно если кожа головы чувствительная.\n\nОсветляющий состав наносится прямо на кожу головы. Он щелочной и может её раздражать, а свежевымытая кожа реагирует сильнее.\n\nЛучше всего помыть голову за 2–3 дня до визита.": "{имя}, you do not need to wash your hair before Total Blonde, especially if your scalp is sensitive.\n\nThe lightener is applied directly to the scalp. It is alkaline and can irritate the skin, and freshly washed skin reacts more strongly.\n\nIt is best to wash your hair 2–3 days before your visit.",
+  "Обесцвечивание корней порошком. Если нужно обесцветить волосы по всей длине, перейдите в раздел «Сложное окрашивание».": "Root bleaching with powder. If you need the full length bleached, please go to “Complex color”.",
+  "Осветление корней краской спецблонд, затем тонирование. Если нужно обесцвечивание порошком, выберите Total Blonde.": "Root lightening with a special blonde dye, followed by toning. If you need bleaching with powder, choose Total Blonde.",
+  "Здравствуйте! Воспользуйтесь моей онлайн-записью: там услуги, цены и свободное время.\n\nЕсли не найдёте подходящего времени, напишите мне лично, и мы договоримся.": "Hello! Please use my online booking: it shows the services, prices and free times.\n\nIf you can’t find a time that suits you, message me personally and we will arrange it.",
+  "Только на чистые волосы": "Clean hair only"
+ }
+}
